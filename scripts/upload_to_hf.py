@@ -29,7 +29,7 @@ library_name: pytorch
 
 **TickSSM** is a continuous-time order-flow foundation model built on a $\\Delta t$-conditioned Selective State-Space Model (SSM) with exact unit-DC-gain Zero-Order Hold (ZOH) discretization.
 
-- **Paper:** [TickSSM: Continuous-Time Selective State-Space Foundation Models for High-Frequency Order Flow](https://github.com/koderAP/tickssm/blob/main/paper/tickssm_arxiv.pdf)
+- **Paper (alphaXiv):** [TickSSM: Continuous-Time Selective State-Space Foundation Models for High-Frequency Order Flow](https://www.alphaxiv.org/pdf/2612.flowssm-high-frequency-order-flow)
 - **Code:** [github.com/koderAP/tickssm](https://github.com/koderAP/tickssm)
 - **Parameters:** 2,729,358 (6 layers, $d_{\\text{model}} = 192$, $N = 16$, $d_{\\text{conv}} = 4$)
 - **Streaming State:** 171 KB constant, exact $O(1)$ per tick

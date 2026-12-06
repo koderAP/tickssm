@@ -77,6 +77,7 @@ def build_event_inputs(
     ev: np.ndarray,
     feat: np.ndarray | None = None,
     use_v2_features: bool = False,
+    targets: np.ndarray | None = None,
 ) -> dict[str, torch.Tensor]:
     """Convert a slice of TradeEventRecord (+ optional CausalFeatureRow for v2) into model inputs."""
     log_dt = np.asarray(ev["log_dt"], dtype=np.float32)
@@ -103,7 +104,7 @@ def build_event_inputs(
         cols.extend([norm_ret, np.log1p(vol_30s), np.log1p(vol_300s)])
 
     x = np.stack(cols, axis=-1)
-    return {
+    out = {
         "x": torch.from_numpy(x),
         "log_dt": torch.from_numpy(log_dt[:, None].copy()),
         "dt_sec": torch.from_numpy(np.asarray(ev["dt_sec"], dtype=np.float32).copy()),
@@ -113,6 +114,16 @@ def build_event_inputs(
         "dprice_ticks": torch.from_numpy(dprice_ticks.copy()),
         "log_ret_bps": torch.from_numpy(log_ret_bps.copy()),
     }
+    if targets is not None:
+        rv10 = np.maximum(np.asarray(targets["fut_rv_10s_bps"], dtype=np.float32), 0.0)
+        rv60 = np.maximum(np.asarray(targets["fut_rv_60s_bps"], dtype=np.float32), 0.0)
+        cnt5 = np.asarray(targets["fut_log_count_5s"], dtype=np.float32)
+        valid = np.asarray(targets["valid_mask"], dtype=np.float32)
+        out["clock_rv_10s"] = torch.from_numpy(np.log1p(rv10).copy())
+        out["clock_rv_60s"] = torch.from_numpy(np.log1p(rv60).copy())
+        out["clock_cnt_5s"] = torch.from_numpy(cnt5.copy())
+        out["clock_valid"] = torch.from_numpy(valid.copy())
+    return out
 
 
 class OrderFlowSequenceDataset(Dataset):
@@ -171,4 +182,5 @@ class OrderFlowSequenceDataset(Dataset):
         shard = self.shards[shard_idx]
         ev = shard.events[pos : pos + self.seq_len]
         feat = shard.features[pos : pos + self.seq_len] if self.use_v2_features else None
-        return build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features)
+        tgt = shard.targets[pos : pos + self.seq_len] if self.use_v2_features else None
+        return build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features, targets=tgt)

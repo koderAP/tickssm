@@ -40,6 +40,7 @@ class FlowSSMConfig:
     ema_decay: float = 0.99
     grad_checkpoint: bool = False
     a_min: float = 0.005
+    clock_summary_weight: float = 0.0
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -175,6 +176,11 @@ class FlowSSM(nn.Module):
         # event stream: [log1p(elapsed_sec), log1p(realized_vol_bps), arcsinh(net_ret_bps),
         # net_signed_flow, mean_log_size].
         self.summary_head = nn.Linear(config.d_model, 5 * len(config.jepa_horizons))
+        # Optional self-supervised clock-time summary head: predicts [log1p(rv_10s), log1p(rv_60s), log_count_5s]
+        # so the frozen SSM state aligns with physical clock-time horizons across both fast and sparse markets.
+        self.clock_summary_head = (
+            nn.Linear(config.d_model, 3) if config.clock_summary_weight > 0.0 else None
+        )
 
     @torch.no_grad()
     def update_ema(self) -> None:
@@ -310,6 +316,17 @@ class FlowSSM(nn.Module):
             + self.config.summary_weight * summary_loss
             + self.config.vicreg_weight * vicreg_loss
         )
+        if self.clock_summary_head is not None and "clock_rv_60s" in batch:
+            pred_clk = self.clock_summary_head(h)  # (B, L, 3)
+            tgt_clk = torch.stack(
+                [batch["clock_rv_10s"], batch["clock_rv_60s"], batch["clock_cnt_5s"]],
+                dim=-1,
+            )
+            mask = batch["clock_valid"].unsqueeze(-1)  # (B, L, 1)
+            err = F.smooth_l1_loss(pred_clk, tgt_clk, reduction="none") * mask
+            denom = mask.sum().clamp_min(1.0)
+            clock_loss = (err[..., 0].sum() + 2.0 * err[..., 1].sum() + err[..., 2].sum()) / (4.0 * denom)
+            total = total + self.config.clock_summary_weight * clock_loss
         return PretrainLossBreakdown(
             total=total,
             dt_nll=mtpp.dt_nll,

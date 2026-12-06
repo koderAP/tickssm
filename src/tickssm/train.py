@@ -107,6 +107,8 @@ def main() -> None:
     parser.add_argument("--lr-decay-steps", type=int, default=0, help="Cosine LR decay horizon in steps (0 = epochs * steps_per_epoch)")
     parser.add_argument("--v2", action="store_true", help="Enable TickSSM v2: 9-dim vol-normalized inputs + ultra-slow decay a_min=1e-4")
     parser.add_argument("--balanced-shards", action="store_true", help="Use inverse-sqrt shard-balanced sampling for multi-market pretraining")
+    parser.add_argument("--clock-summary-weight", type=float, default=0.0, help="Weight for self-supervised clock-time summary head (10s/60s RV + 5s count)")
+    parser.add_argument("--init-from", type=Path, default=None, help="Optional checkpoint path to warm-start model weights (strict=False)")
     args = parser.parse_args()
 
     device = resolve_device(args.device)
@@ -171,8 +173,13 @@ def main() -> None:
             jepa_horizons=horizons,
             grad_checkpoint=args.grad_checkpoint,
             a_min=1e-4 if args.v2 else 0.005,
+            clock_summary_weight=args.clock_summary_weight,
         )
         model = FlowSSM(cfg).to(device)
+    if args.init_from is not None:
+        init_ckpt = torch.load(args.init_from, map_location=device, weights_only=False)
+        missing, unexpected = model.load_state_dict(init_ckpt["model_state_dict"], strict=False)
+        print(f"Warm-started from {args.init_from} (missing={len(missing)}, unexpected={len(unexpected)})", flush=True)
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"[{args.arch}] trainable parameters: {n_params:,} | JEPA horizons: {horizons}", flush=True)
 
