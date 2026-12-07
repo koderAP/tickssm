@@ -221,7 +221,14 @@ TickSSM v2 (+ Shock-JEPA) & \underline{$+0.678$} & $+0.672$ & $\mathbf{0.753}$ &
 \end{table}
 
 \paragraph{Unified risk, calibration, and statistical significance.}
-Across all seven targets (unweighted mean of RankIC on the six regression targets and AUROC on Jump-30s), TickSSM v2 achieves the highest combined score (0.468 vs.\ 0.463 for v1, 0.428 for \texttt{EventTransformer}, 0.416 for LightGBM, and 0.413 for HAR). The largest gains occur in Risk and Volatility, where TickSSM v2 ranks first in category average (0.701), first in 30-second tail-jump AUROC (0.753, $+0.064$ over v1 and $+0.126$ over \texttt{EventTransformer}), and first in 60-second volatility calibration ($R^2 = +0.248$). Paired two-sided Wilcoxon tests on RV-60s Pearson IC ($+0.560$) confirm significant wins over HAR (21/24 shards, $p = 3.66 \times 10^{-5}$), LightGBM (20/24, $p = 2.39 \times 10^{-4}$), and \texttt{EventTransformer} (20/24, $p = 6.39 \times 10^{-5}$); on 5-second arrival count, TickSSM v2 beats \texttt{EventTransformer} on 24/24 shards ($p = 1.19 \times 10^{-7}$). The frozen 192-dimensional embedding space remains collapse-free with a \texttt{RankMe} effective rank of $97.3 / 192$.
+Across all seven targets (unweighted mean of RankIC on the six regression targets and AUROC on Jump-30s), TickSSM v2 achieves the highest combined score (0.468 vs.\ 0.463 for v1, 0.428 for \texttt{EventTransformer}, 0.416 for LightGBM, and 0.413 for HAR). Figure~\ref{fig:futures_dist} visualizes the per-shard paired advantage over HAR (21/24 wins) alongside the multi-category probing profile across all six core targets. The largest gains occur in Risk and Volatility, where TickSSM v2 ranks first in category average (0.701), first in 30-second tail-jump AUROC (0.753, $+0.064$ over v1 and $+0.126$ over \texttt{EventTransformer}), and first in 60-second volatility calibration ($R^2 = +0.248$). Paired two-sided Wilcoxon tests on RV-60s Pearson IC ($+0.560$) confirm significant wins over HAR (21/24 shards, $p = 3.66 \times 10^{-5}$), LightGBM (20/24, $p = 2.39 \times 10^{-4}$), and \texttt{EventTransformer} (20/24, $p = 6.39 \times 10^{-5}$); on 5-second arrival count, TickSSM v2 beats \texttt{EventTransformer} on 24/24 shards ($p = 1.19 \times 10^{-7}$). The frozen 192-dimensional embedding space remains collapse-free with a \texttt{RankMe} effective rank of $97.3 / 192$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_futures_24shard_dist.pdf}
+  \caption{(a) Per-shard paired RV-60s Pearson IC comparison across all 24 held-out futures shards (\texttt{BTCUSDT}, unseen \texttt{SUIUSDT}, and unseen \texttt{SOLUSDT}): points above the dashed diagonal denote wins for TickSSM v2 (21/24 vs.\ HAR, Wilcoxon $p = 3.66 \times 10^{-5}$). (b) Mean probing performance across Risk, Liquidity, and Return targets over 40.97M events.}
+  \label{fig:futures_dist}
+\end{figure}
 
 \subsection{Direct Head-to-Head Against Open-Source Foundation Models}
 \label{sec:tsfm}
@@ -279,7 +286,7 @@ TickSSM v2 (RidgeCV) & $+0.399$ ($+0.15$) & \underline{$+0.753$} ($+0.65$) & \un
 }
 \end{table}
 
-TickSSM v2 improves over TickSSM v1 on all five venues in both RankIC and calibration $R^2$. On live Polymarket CLOBs, TickSSM v2 ranks first overall ($+0.407$ with validation-tuned RidgeCV, and $+0.379$ strictly zero-shot via the Clock-Time Summary Head without fitting any probe), outperforming both LightGBM ($+0.350$) and HAR ($+0.276$, $R^2 = -8.88$). On Spot Crypto, combining HAR with TickSSM v2 residuals reaches $+0.505$ RankIC, confirming orthogonal continuous-time microstructure signal. We also transparently note two remaining gaps: LightGBM leads on Spot FX ($+0.794$ vs.\ $+0.753$) and Spot Gold ($+0.635$ vs.\ $+0.599$), and HAR leads on single-day 2012 NASDAQ equities ($+0.395$ vs.\ $+0.153$). Section~\ref{sec:ablations} diagnoses the exact microstructure causes of both gaps.
+TickSSM v2 improves over TickSSM v1 on all five venues in both RankIC and calibration $R^2$ (Figure~\ref{fig:crossmarket_5venue}(a)). On live Polymarket CLOBs, TickSSM v2 ranks first overall ($+0.407$ with validation-tuned RidgeCV, and $+0.379$ strictly zero-shot via the Clock-Time Summary Head without fitting any probe), outperforming both LightGBM ($+0.350$) and HAR ($+0.276$, $R^2 = -8.88$). On Spot Crypto, combining HAR with TickSSM v2 residuals reaches $+0.505$ RankIC, confirming orthogonal continuous-time microstructure signal. We also transparently note two remaining gaps: LightGBM leads on Spot FX ($+0.794$ vs.\ $+0.753$) and Spot Gold ($+0.635$ vs.\ $+0.599$), and HAR leads on single-day 2012 NASDAQ equities ($+0.395$ vs.\ $+0.153$). Section~\ref{sec:ablations} diagnoses the exact microstructure causes of both gaps.
 
 \subsection{Controlled Ablations and Unsupervised Shock-Fragility Analysis}
 \label{sec:ablations}
@@ -287,7 +294,14 @@ TickSSM v2 improves over TickSSM v1 on all five venues in both RankIC and calibr
 Figure~\ref{fig:tsfm_ablation}(b) and the lower block of Table~\ref{tab:futures7} isolate each component of TickSSM v2 relative to TickSSM v1 under identical evaluation splits. Adding scale-invariant causal inputs, $a_{\min} = 10^{-4}\text{ s}^{-1}$, and multi-market pretraining raises 30-second tail-jump AUROC from $0.689$ to $0.728$ while preserving return accuracy. Adding the 579-parameter Clock-Time Summary Head raises jump AUROC further to $0.740$, boosts RV-60s $R^2$ from $+0.222$ to $+0.245$, and enables true zero-shot risk forecasting on sparse venues. Finally, adding Shock-Conditioned Market-JEPA pushes Jump-30s AUROC to $0.753$ and RV-60s $R^2$ to $+0.248$ at zero inference latency cost.
 
 \paragraph{Unsupervised shock-fragility exposure.}
-Consistent with Proposition~\ref{prop:shock}, the Euclidean norm of the learned shock-loading vector $\|\beta(h_t)\|_2$ tracks future realized volatility without any supervised labels or fitted probe parameters. Across all 24 held-out futures shards, $\|\beta(h_t)\|_2$ achieves a mean $|\mathrm{RankIC}|$ of $0.201$ with 60-second realized volatility; on Spot FX it reaches $0.215$, and strictly zero-shot on live Polymarket CLOBs it reaches $0.242$ $|\mathrm{RankIC}|$ and $0.591$ Jump-30s AUROC.
+Consistent with Proposition~\ref{prop:shock}, the Euclidean norm of the learned shock-loading vector $\|\beta(h_t)\|_2$ tracks future realized volatility without any supervised labels or fitted probe parameters. Across all 24 held-out futures shards, $\|\beta(h_t)\|_2$ achieves a mean $|\mathrm{RankIC}|$ of $0.201$ with 60-second realized volatility; on Spot FX it reaches $0.215$, and strictly zero-shot on live Polymarket CLOBs it reaches $0.242$ $|\mathrm{RankIC}|$ and $0.591$ Jump-30s AUROC (Figure~\ref{fig:crossmarket_5venue}(b)).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_crossmarket_5venue.pdf}
+  \caption{(a) Cross-market 60-second volatility RankIC across five venues, including zero-shot live Polymarket CLOBs (0 training shards). (b) Unsupervised shock-fragility exposure $\|\beta(h_t)\|_2$ mean $|\mathrm{RankIC}|$ with future 60-second realized volatility using zero supervised labels.}
+  \label{fig:crossmarket_5venue}
+\end{figure}
 
 \paragraph{Diagnostic analysis: scale attenuation and bid-ask bounce.}
 To understand why TickSSM v2 trails LightGBM on Spot FX and Gold and trails HAR on 2012 NASDAQ equities, we probed the raw 9-dimensional causal inputs directly against the frozen backbone states on identical purged splits. On Spot FX and Spot Gold, raw 9-dim inputs achieve $+0.815$ and $+0.673$ Vol-60s RankIC, whereas the 192-dim post-\texttt{RMSNorm} backbone state yields $+0.753$ and $+0.580$, indicating that passing slow volatility channels through six nonlinear blocks and variance-equalizing regularization attenuates radial scale on low-volatility venues. On 2012 NASDAQ equities (where 49\% to 90\% of consecutive trades occur at zero price change), adding three strictly causal arrival-intensity and fast-volatility channels ($\log(1+\sigma_{5\text{s}})$, $\log(1+\lambda_{30\text{s}})$, $\log(1+\lambda_{300\text{s}})$) raises linear-probe RankIC by $+0.432$ on \texttt{SPY} ($+0.083 \to +0.514$) and $+0.231$ on \texttt{AAPL}. We also verified empirically that naively routing all raw tick inputs through an unconstrained linear skip around \texttt{RMSNorm} creates a 1-tick shortcut for the next-event MTPP head, degrading out-of-sample futures generalization; designing shortcut-free slow-regime residual pathways alongside multi-week equity pretraining is a promising direction for future work.
@@ -366,7 +380,14 @@ TickSSM v2 (2.73M) & $\mathbf{+264.9}$ & $\mathbf{+27.0\%}$ & \underline{$2.64$}
 \end{table}
 
 \paragraph{Streaming compute and memory footprint.}
-Because Shock-Conditioned Market-JEPA ($\phi$, $\beta$) is discarded at deployment and the Clock-Time Summary Head adds only 579 parameters ($3 \times 192 + 3$) with zero recurrent state, TickSSM v2 retains the exact $O(1)$ per-tick step and 171\,KB constant state footprint of TickSSM v1 (six layers $\times$ $[384 \times 16$ SSM state $+ 384 \times 3$ Conv1D ring buffer$]$ in fp32). At a context length of $L = 8{,}192$ events, this yields $4.46\times$ lower median ($7.30\times$ lower p99) CPU per-tick latency and a $431\times$ smaller memory footprint than the parameter-matched KV-cached \texttt{EventTransformer} (73.7\,MB). Parallel scan outputs match sequential single-tick \texttt{step()} execution to machine precision ($< 10^{-5}$ maximum absolute error).
+Because Shock-Conditioned Market-JEPA ($\phi$, $\beta$) is discarded at deployment and the Clock-Time Summary Head adds only 579 parameters ($3 \times 192 + 3$) with zero recurrent state, TickSSM v2 retains the exact $O(1)$ per-tick step and 171\,KB constant state footprint of TickSSM v1 (six layers $\times$ $[384 \times 16$ SSM state $+ 384 \times 3$ Conv1D ring buffer$]$ in fp32). At a context length of $L = 8{,}192$ events, this yields $4.46\times$ lower median ($7.30\times$ lower p99) CPU per-tick latency and a $431\times$ smaller memory footprint than the parameter-matched KV-cached \texttt{EventTransformer} (73.7\,MB). Parallel scan outputs match sequential single-tick \texttt{step()} execution to machine precision ($< 10^{-5}$ maximum absolute error). Figure~\ref{fig:efficiency} summarizes the institutional economic Pareto frontier and constant-memory streaming scaling.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_streaming_efficiency.pdf}
+  \caption{(a) 24-shard institutional economic frontier comparing Vol-Swap Sharpe ratio against adaptive execution slippage reduction relative to TWAP; TickSSM v2 occupies the top-right Pareto-optimal corner. (b) Inference state memory versus streaming context length $L$: TickSSM v2 remains constant at 171\,KB while the parameter-matched \texttt{EventTransformer} KV-cache grows linearly to 73.7\,MB at $L = 8{,}192$ ($431\times$ larger) and 294.9\,MB at $L = 32{,}768$.}
+  \label{fig:efficiency}
+\end{figure}
 
 % ============================================================================
 \section{Conclusion}
