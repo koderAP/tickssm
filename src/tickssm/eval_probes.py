@@ -60,10 +60,12 @@ def extract_frozen_embeddings_stateful(
     out = np.zeros((n, d_model), dtype=np.float32)
 
     is_ssm = isinstance(model, FlowSSM)
+    in_dim = getattr(model.config, "in_features", 6)
     states = model.init_states(batch_size=1, device=device, dtype=torch.float32) if is_ssm else None
     for start in range(0, n, chunk_len):
         end = min(n, start + chunk_len)
-        inp = build_event_inputs(shard.events[start:end])
+        feat = shard.features[start:end] if in_dim > 6 else None
+        inp = build_event_inputs(shard.events[start:end], feat=feat, in_features=in_dim)
         x = inp["x"].unsqueeze(0).to(device)
         log_dt = inp["log_dt"].unsqueeze(0).to(device)
         if is_ssm:

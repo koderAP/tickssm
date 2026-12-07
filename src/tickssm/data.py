@@ -73,8 +73,15 @@ class BinaryShard:
         return np.column_stack([sl[name] for name in CAUSAL_FEATURE_NAMES]).astype(np.float32, copy=False)
 
 
-def build_event_inputs(ev: np.ndarray) -> dict[str, torch.Tensor]:
-    """Convert a slice of TradeEventRecord structured array into model input tensors."""
+def build_event_inputs(
+    ev: np.ndarray,
+    feat: np.ndarray | None = None,
+    use_v2_features: bool = False,
+    targets: np.ndarray | None = None,
+    in_features: int | None = None,
+) -> dict[str, torch.Tensor]:
+    """Convert a slice of TradeEventRecord (+ optional CausalFeatureRow for v2) into model inputs."""
+    n_in = in_features if in_features is not None else (9 if use_v2_features else 6)
     log_dt = np.asarray(ev["log_dt"], dtype=np.float32)
     side = np.asarray(ev["side"], dtype=np.float32)
     log_size = np.asarray(ev["log_size"], dtype=np.float32)
@@ -82,19 +89,29 @@ def build_event_inputs(ev: np.ndarray) -> dict[str, torch.Tensor]:
     dprice_ticks = np.asarray(ev["dprice_ticks"], dtype=np.float32)
     log_ret_bps = np.asarray(ev["log_return_bps"], dtype=np.float32)
 
-    # Scale heavy-tailed tick/return features softly for stable neural inputs
-    x = np.stack(
-        [
-            log_dt,
-            side,
-            log_size,
-            z_log_size,
-            np.arcsinh(dprice_ticks),
-            np.arcsinh(log_ret_bps),
-        ],
-        axis=-1,
-    )
-    return {
+    cols = [
+        log_dt,
+        side,
+        log_size,
+        z_log_size,
+        np.arcsinh(dprice_ticks),
+        np.arcsinh(log_ret_bps),
+    ]
+    if n_in >= 9:
+        if feat is None:
+            raise ValueError(f"in_features={n_in} requires CausalFeatureRow slice `feat`")
+        vol_30s = np.maximum(np.asarray(feat["vol_30s"], dtype=np.float32), 0.0)
+        vol_300s = np.maximum(np.asarray(feat["vol_300s"], dtype=np.float32), 0.0)
+        norm_ret = np.arcsinh(log_ret_bps / (vol_300s + 1.0))
+        cols.extend([norm_ret, np.log1p(vol_30s), np.log1p(vol_300s)])
+    if n_in >= 12:
+        vol_5s = np.maximum(np.asarray(feat["vol_5s"], dtype=np.float32), 0.0)
+        rate_30s = np.maximum(np.asarray(feat["rate_30s"], dtype=np.float32), 0.0)
+        rate_300s = np.maximum(np.asarray(feat["rate_300s"], dtype=np.float32), 0.0)
+        cols.extend([np.log1p(vol_5s), np.log1p(rate_30s), np.log1p(rate_300s)])
+
+    x = np.stack(cols, axis=-1)
+    out = {
         "x": torch.from_numpy(x),
         "log_dt": torch.from_numpy(log_dt[:, None].copy()),
         "dt_sec": torch.from_numpy(np.asarray(ev["dt_sec"], dtype=np.float32).copy()),
@@ -104,6 +121,16 @@ def build_event_inputs(ev: np.ndarray) -> dict[str, torch.Tensor]:
         "dprice_ticks": torch.from_numpy(dprice_ticks.copy()),
         "log_ret_bps": torch.from_numpy(log_ret_bps.copy()),
     }
+    if targets is not None:
+        rv10 = np.maximum(np.asarray(targets["fut_rv_10s_bps"], dtype=np.float32), 0.0)
+        rv60 = np.maximum(np.asarray(targets["fut_rv_60s_bps"], dtype=np.float32), 0.0)
+        cnt5 = np.asarray(targets["fut_log_count_5s"], dtype=np.float32)
+        valid = np.asarray(targets["valid_mask"], dtype=np.float32)
+        out["clock_rv_10s"] = torch.from_numpy(np.log1p(rv10).copy())
+        out["clock_rv_60s"] = torch.from_numpy(np.log1p(rv60).copy())
+        out["clock_cnt_5s"] = torch.from_numpy(cnt5.copy())
+        out["clock_valid"] = torch.from_numpy(valid.copy())
+    return out
 
 
 class OrderFlowSequenceDataset(Dataset):
@@ -118,17 +145,23 @@ class OrderFlowSequenceDataset(Dataset):
         train_frac: float = 0.7,
         val_frac: float = 0.15,
         embargo_events: int = 2048,
+        use_v2_features: bool = False,
+        in_features: int | None = None,
     ) -> None:
         self.shards = [BinaryShard(d) for d in shard_dirs]
         self.seq_len = seq_len
+        self.use_v2_features = use_v2_features
+        self.in_features = in_features if in_features is not None else (9 if use_v2_features else 6)
         self.index: list[tuple[int, int]] = []
+        self.shard_window_counts: list[int] = [0] * len(self.shards)
 
         for shard_idx, shard in enumerate(self.shards):
             n = len(shard)
+            emb = min(embargo_events, max(100, int(0.02 * n)))
             t_end = int(n * train_frac)
-            v_start = min(n, t_end + embargo_events)
+            v_start = min(n, t_end + emb)
             v_end = min(n, int(n * (train_frac + val_frac)))
-            te_start = min(n, v_end + embargo_events)
+            te_start = min(n, v_end + emb)
 
             if split == "train":
                 start, end = 0, t_end
@@ -143,11 +176,21 @@ class OrderFlowSequenceDataset(Dataset):
 
             for pos in range(start, max(start, end - seq_len), stride):
                 self.index.append((shard_idx, pos))
+                self.shard_window_counts[shard_idx] += 1
+
+    def sample_weights(self, power: float = 0.5) -> torch.DoubleTensor:
+        """Inverse-sqrt shard-size weights so smaller markets (equities/Gold/FX) get balanced gradient share."""
+        weights = [1.0 / (max(self.shard_window_counts[s_idx], 1) ** power) for s_idx, _ in self.index]
+        return torch.tensor(weights, dtype=torch.double)
 
     def __len__(self) -> int:
         return len(self.index)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         shard_idx, pos = self.index[idx]
-        ev = self.shards[shard_idx].events[pos : pos + self.seq_len]
-        return build_event_inputs(ev)
+        shard = self.shards[shard_idx]
+        ev = shard.events[pos : pos + self.seq_len]
+        need_feat = self.in_features > 6
+        feat = shard.features[pos : pos + self.seq_len] if need_feat else None
+        tgt = shard.targets[pos : pos + self.seq_len] if need_feat else None
+        return build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features, targets=tgt, in_features=self.in_features)

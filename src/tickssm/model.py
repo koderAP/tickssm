@@ -39,6 +39,10 @@ class FlowSSMConfig:
     vicreg_weight: float = 1.0
     ema_decay: float = 0.99
     grad_checkpoint: bool = False
+    a_min: float = 0.005
+    clock_summary_weight: float = 0.0
+    shock_jepa: bool = False
+    use_regime_skip: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -85,11 +89,19 @@ class FlowSSMBackbone(nn.Module):
                     d_conv=config.d_conv,
                     expand=config.expand,
                     dropout=config.dropout,
+                    a_min=config.a_min,
                 )
                 for _ in range(config.n_layers)
             ]
         )
         self.final_norm = RMSNorm(config.d_model)
+        self.regime_skip = (
+            nn.Linear(config.in_features, config.d_model, bias=False)
+            if config.use_regime_skip
+            else None
+        )
+        if self.regime_skip is not None:
+            nn.init.normal_(self.regime_skip.weight, std=0.02)
 
     def forward(
         self,
@@ -111,7 +123,10 @@ class FlowSSMBackbone(nn.Module):
             else:
                 h, new_st = layer(h, log_dt, state=st)
                 new_states.append(new_st)
-        return self.final_norm(h), new_states
+        out = self.final_norm(h)
+        if self.regime_skip is not None:
+            out = out + self.regime_skip(x)
+        return out, new_states
 
     def init_states(
         self,
@@ -133,7 +148,10 @@ class FlowSSMBackbone(nn.Module):
         for layer, st in zip(self.layers, states):
             h, new_st = layer.step(h, log_dt_t, st)
             new_states.append(new_st)
-        return self.final_norm(h), new_states
+        out = self.final_norm(h)
+        if self.regime_skip is not None:
+            out = out + self.regime_skip(x_t)
+        return out, new_states
 
 
 class FlowSSM(nn.Module):
@@ -173,6 +191,22 @@ class FlowSSM(nn.Module):
         # event stream: [log1p(elapsed_sec), log1p(realized_vol_bps), arcsinh(net_ret_bps),
         # net_signed_flow, mean_log_size].
         self.summary_head = nn.Linear(config.d_model, 5 * len(config.jepa_horizons))
+        # Optional self-supervised clock-time summary head: predicts [log1p(rv_10s), log1p(rv_60s), log_count_5s]
+        # so the frozen SSM state aligns with physical clock-time horizons across both fast and sparse markets.
+        self.clock_summary_head = (
+            nn.Linear(config.d_model, 3) if config.clock_summary_weight > 0.0 else None
+        )
+        # Optional Shock-Conditioned Market-JEPA (inspired by MC-JEPA, arXiv:2611.13572):
+        # Conditions future latent prediction on realized exogenous window shocks
+        # [arcsinh(net_ret), log1p(elapsed_sec)] via state-dependent factor loadings beta(h_t).
+        if config.shock_jepa:
+            self.shock_proj = nn.Linear(2, config.d_model)
+            self.shock_beta = nn.Linear(config.d_model, config.d_model)
+            nn.init.zeros_(self.shock_beta.weight)
+            nn.init.zeros_(self.shock_beta.bias)
+        else:
+            self.shock_proj = None
+            self.shock_beta = None
 
     @torch.no_grad()
     def update_ema(self) -> None:
@@ -256,19 +290,22 @@ class FlowSSM(nn.Module):
         for idx, horizon in enumerate(self.config.jepa_horizons):
             if horizon >= seq_len:
                 continue
-            # JEPA: predict h_target[:, t + horizon] from h[:, t]
-            pred_lat = self.jepa_predictors[idx](h[:, :-horizon])
-            tgt_lat = h_target[:, horizon:]
-            pred_norm = F.normalize(pred_lat, dim=-1)
-            tgt_norm = F.normalize(tgt_lat, dim=-1)
-            jepa_losses.append((1.0 - (pred_norm * tgt_norm).sum(dim=-1)).mean())
-
             # Self-supervised multi-horizon raw summary targets (no labels needed!)
             dt_win = self._window_sum(pref_dt, horizon).clamp_min(0.0)
             rv_win = torch.sqrt(self._window_sum(pref_sq_ret, horizon).clamp_min(0.0) + 1e-8)
             ret_win = self._window_sum(pref_ret, horizon)
             ofi_win = self._window_sum(pref_side, horizon) / float(horizon)
             lsize_win = self._window_sum(pref_lsize, horizon) / float(horizon)
+
+            # JEPA: predict h_target[:, t + horizon] from h[:, t] (+ optional exogenous shock conditioning)
+            pred_lat = self.jepa_predictors[idx](h[:, :-horizon])
+            if self.shock_proj is not None and self.shock_beta is not None:
+                shock_vec = torch.stack([torch.arcsinh(ret_win), torch.log1p(dt_win)], dim=-1).detach()
+                pred_lat = pred_lat + self.shock_beta(h[:, :-horizon]) * self.shock_proj(shock_vec)
+            tgt_lat = h_target[:, horizon:]
+            pred_norm = F.normalize(pred_lat, dim=-1)
+            tgt_norm = F.normalize(tgt_lat, dim=-1)
+            jepa_losses.append((1.0 - (pred_norm * tgt_norm).sum(dim=-1)).mean())
 
             tgt_sum = torch.stack(
                 [
@@ -308,6 +345,17 @@ class FlowSSM(nn.Module):
             + self.config.summary_weight * summary_loss
             + self.config.vicreg_weight * vicreg_loss
         )
+        if self.clock_summary_head is not None and "clock_rv_60s" in batch:
+            pred_clk = self.clock_summary_head(h)  # (B, L, 3)
+            tgt_clk = torch.stack(
+                [batch["clock_rv_10s"], batch["clock_rv_60s"], batch["clock_cnt_5s"]],
+                dim=-1,
+            )
+            mask = batch["clock_valid"].unsqueeze(-1)  # (B, L, 1)
+            err = F.smooth_l1_loss(pred_clk, tgt_clk, reduction="none") * mask
+            denom = mask.sum().clamp_min(1.0)
+            clock_loss = (err[..., 0].sum() + 1.5 * err[..., 1].sum() + 1.5 * err[..., 2].sum()) / (4.0 * denom)
+            total = total + self.config.clock_summary_weight * clock_loss
         return PretrainLossBreakdown(
             total=total,
             dt_nll=mtpp.dt_nll,

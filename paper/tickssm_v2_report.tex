@@ -1,0 +1,513 @@
+\documentclass[11pt]{article}
+\usepackage{neurips_preprint}
+
+\title{TickSSM v2: Multi-Market Continuous-Time Pretraining for Order Flow}
+
+\author{
+  \textbf{Anubhav Pandey} \\
+  Department of Computer Science and Engineering \\
+  Indian Institute of Technology Delhi \\
+  \texttt{https://github.com/koderAP/tickssm}
+}
+
+\begin{document}
+\maketitle
+\thispagestyle{firstpage}
+
+\begin{abstract}
+Financial trade streams arrive asynchronously in bursts whose intensity spans more than three orders of magnitude across regimes and venues. Fixed-clock time-series foundation models aggregate these streams into uniform bars, discarding intra-bar arrival clustering and incurring growing key-value cache overhead during streaming inference. While continuous-time state-space models such as TickSSM v1 operate directly on raw trade events with $O(1)$ per-tick inference, cross-market evaluation on sparse equity tapes and bounded prediction-market order books reveals three structural bottlenecks: cross-venue scale and sparsity mismatch, divergence between event-count and physical wall-clock horizons, and unconditioned exogenous shocks that inject irreducible variance into latent prediction. We introduce TickSSM v2, a strictly self-supervised continuous-time order-flow foundation model that preserves an exact $O(1)$ per-tick step and a 171\,KB constant recurrent state while addressing all three bottlenecks. TickSSM v2 combines a 9-dimensional scale-invariant causal input stream, a $50\times$ slower continuous-time decay floor ($a_{\min} = 10^{-4}\text{ s}^{-1}$), inverse-square-root shard-balanced pretraining across 63 multi-market shards, a 579-parameter Clock-Time Summary Head that aligns frozen representations to physical wall-clock horizons, and Shock-Conditioned Market-JEPA, which modulates future latent predictions through state-dependent factor loadings on detached exogenous window shocks. Across 40.97M held-out futures events spanning 24 full-day shards and seven targets, TickSSM v2 ranks first in 30-second tail-jump AUROC (0.753), first in 60-second volatility calibration ($R^2 = +0.248$, RankIC $+0.672$), and highest in unweighted 7-target mean (0.468 across Risk, Liquidity, and Returns), while outperforming larger open-source foundation models (Kronos-small, Chronos-Bolt-Small) by $2.0\times$ to $3.4\times$ in volatility correlation on aligned 5-second windows. Across five cross-market venues, TickSSM v2 improves over v1 on every market and ranks first zero-shot on live Polymarket CLOBs. In a strictly rolling day-ahead 60-consecutive-day out-of-sample backtest on an unseen asset (evaluated on non-overlapping 60-second bars across full 24-hour sessions, where persistence EWMA alone reaches $+0.756$ RankIC), TickSSM v2 ranks first in volatility RankIC ($+0.799$), reduces QLIKE loss by 37\% relative to v1, and lowers adaptive execution slippage by 40.5\% relative to TWAP.
+\end{abstract}
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+High-frequency risk management, market making, and adaptive execution require real-time estimates of short-horizon volatility, tail-jump probability, order-arrival intensity, and order-flow imbalance. Self-supervised representation learning offers a principled way to learn a single streaming backbone that supports these downstream tasks without task-specific retraining. Recent time-series foundation models \citep{ansari2024chronos, das2024timesfm, woo2024moirai}, including models pretrained specifically on financial candlesticks \citep{shi2025kronos}, operate on fixed-interval bars. Resampling asynchronous order flow onto a uniform grid discards sub-second arrival clustering \citep{hawkes1971spectra}, introduces quantization latency, and requires $O(L)$ attention caches that grow with context length.
+
+Event-level neural models \citep{wheeler2024marketgpt, li2024mars, tradefm2026} process raw trade streams directly, and TickSSM v1 \citep{pandey2026tickssm} demonstrated that a 2.73M-parameter continuous-time Zero-Order Hold (ZOH) Selective State-Space Model (SSM) outperforms fixed-clock econometric baselines and a matched \texttt{EventTransformer} on crypto perpetual futures while running in $O(1)$ time and 171\,KB constant memory per tick. However, stress-testing TickSSM v1 across heterogeneous venues, including sparse 2012 NASDAQ equity tapes and bounded $[0, 1]$ Polymarket prediction-market Central Limit Order Books (CLOBs), exposes three structural failure modes. First, raw tick-level returns and a $0.005\text{ s}^{-1}$ decay floor (maximum time constant 200\,s) are miscalibrated when arrival rates drop by two orders of magnitude across venues. Second, fixed event-count pretraining horizons ($H \in \{16, 64, 192, 384\}$ events) span roughly 1.5 seconds on liquid futures but 5 to 30 minutes on sparse equities or prediction markets, decoupling the frozen state from physical wall-clock risk horizons. Third, unconditioned latent prediction treats unforeseeable exogenous price and liquidity shocks as irreducible noise, limiting supervision for state-dependent fragility \citep{wang2026mcjepa}, while fitting 192-dimensional linear probes on small sparse shards severely overfits.
+
+We introduce \textbf{TickSSM v2}, a self-supervised continuous-time order-flow foundation model that resolves these bottlenecks while preserving the exact $O(1)$-step, 171\,KB streaming footprint of v1. During pretraining across 63 strictly disjoint multi-market shards (crypto futures, NASDAQ equities, spot FX, and spot gold) with inverse-square-root shard balancing, TickSSM v2 combines three design upgrades:
+\begin{enumerate}
+  \item \emph{Scale-invariant causal inputs and ultra-slow decay floor.} Each event is encoded as a 9-dimensional strictly causal vector combining physical inter-arrival time, trade marks, volatility-normalized returns, and multi-scale rolling realized volatility, coupled with a $50\times$ slower decay floor ($a_{\min} = 10^{-4}\text{ s}^{-1}$) that preserves regime memory across sparse venues.
+  \item \emph{Clock-Time Summary Head.} A lightweight 579-parameter linear head aligns the frozen recurrent state directly to physical wall-clock targets (10-second and 60-second realized volatility and 5-second arrival count), enabling zero-shot risk forecasting on sparse venues where fitting high-dimensional linear probes overfits.
+  \item \emph{Shock-Conditioned Market-JEPA.} Adapted from MC-JEPA \citep{wang2026mcjepa} to asynchronous event streams, each multi-horizon latent predictor conditions on detached exogenous window return and elapsed-time shocks through zero-initialized state-dependent factor loadings $\beta(h_t)$. Both the shock encoder and loading head are discarded at inference, adding zero latency while making $\|\beta(h_t)\|_2$ an interpretable label-free shock-fragility indicator.
+\end{enumerate}
+
+Our contributions are as follows:
+\begin{itemize}
+  \item We identify and diagnose the structural failure modes of event-clock order-flow encoders under cross-venue sparsity shift and exogenous shocks, and formalize bounded streaming stability and shock-conditioned latent supervision.
+  \item We introduce TickSSM v2, integrating scale-invariant 9-dim causal inputs, an ultra-slow decay floor ($a_{\min} = 10^{-4}\text{ s}^{-1}$), a self-supervised Clock-Time Summary Head, and Shock-Conditioned Market-JEPA while retaining exact $O(1)$ per-tick inference (171\,KB constant state).
+  \item We evaluate TickSSM v2 across 40.97M held-out futures events (24 shards, seven targets), direct head-to-head comparisons against open-source foundation models (Kronos-small and Chronos-Bolt-Small), five cross-market venues including zero-shot live Polymarket CLOBs, and a continuous 60-consecutive-day rolling out-of-sample backtest.
+\end{itemize}
+
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Time-series foundation models and self-supervised learning.}
+Large-scale time-series foundation models such as Chronos \citep{ansari2024chronos}, TimesFM \citep{das2024timesfm}, and Moirai \citep{woo2024moirai} pretrain Transformer architectures on heterogeneous corpora of uniformly sampled series. Finance-specific foundation models such as Kronos \citep{shi2025kronos} tokenize OHLCV candlesticks with hierarchical quantization. While effective on coarse bar-level benchmarks, uniform resampling destroys sub-second arrival-time information and imposes $O(L)$ KV-cache costs during streaming deployment. Joint-Embedding Predictive Architectures \citep{assran2023ijepa} avoid reconstructing noisy input details by predicting slowly updated EMA target representations, and MC-JEPA \citep{wang2026mcjepa} demonstrates on minute-level equities that conditioning latent prediction on realized market shocks improves risk, liquidity, and exposure representations. TickSSM v2 adapts shock-conditioned latent prediction to asynchronous single-asset tick streams, where the conditioning signal is the detached realized return and elapsed-time shock over the asynchronous window.
+
+\paragraph{Event-level order-flow models and temporal point processes.}
+Classical microstructure models characterize asynchronous arrivals via self-exciting Hawkes processes \citep{hawkes1971spectra}, order-flow imbalance \citep{cont2014price}, and bid-ask bounce noise separation \citep{roll1984implicit, zhang2005tale}. Neural marked temporal point processes (MTPPs) such as intensity-free Log-Normal mixture models \citep{shchur2020intensity} model irregular inter-arrival distributions directly in continuous time. Recent foundation models for raw order streams, including MarketGPT \citep{wheeler2024marketgpt}, MarS \citep{li2024mars}, and TradeFM \citep{tradefm2026}, rely on autoregressive Transformers whose per-event inference complexity scales linearly with context length.
+
+\paragraph{Continuous-time state-space models.}
+Structured and selective state-space models \citep{gu2022s4, gu2023mamba} achieve linear-time training via parallel associative scans and constant-memory recurrent inference. TickSSM v1 \citep{pandey2026tickssm} coupled selective ZOH discretization directly to physical microsecond inter-arrival times $\Delta t_i$ with unit DC gain, guaranteeing bounded hidden states over unbounded streams. TickSSM v2 extends this backbone to heterogeneous multi-market regimes by introducing scale-invariant 9-dim causal inputs, lowering the decay floor by $50\times$, aligning event-clock dynamics with physical wall-clock risk horizons, and adding shock-conditioned latent supervision. Table~\ref{tab:positioning} summarizes how TickSSM v2 compares against general-purpose and financial foundation models.
+
+\begin{table}[t]
+\centering
+\caption{Positioning of TickSSM v2 relative to general-purpose and financial foundation models.}
+\label{tab:positioning}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+Model & Backbone & Granularity & Explicit $\Delta t$ & Step Cost & Inference State & Pretraining Objective \\
+\midrule
+Chronos \citep{ansari2024chronos} & Enc-Dec Transformer & Fixed bars & No & $O(L)$ & $O(L)$ KV-cache & Discrete token NLL \\
+TimesFM \citep{das2024timesfm} & Decoder Transformer & Fixed patches & No & $O(L)$ & $O(L)$ KV-cache & Patch MSE \\
+Kronos \citep{shi2025kronos} & Decoder Transformer & Fixed K-lines & No & $O(L)$ & $O(L)$ KV-cache & Hierarchical BSQ NLL \\
+TradeFM \citep{tradefm2026} & Decoder Transformer & Trade stream & Discretized & $O(L)$ & $O(L)$ KV-cache & Autoregressive NLL \\
+MC-JEPA \citep{wang2026mcjepa} & Cross-Asset Encoder & 1-min bars & No & $O(L)$ & Window buffer & Market-Conditioned JEPA \\
+\midrule
+EventTransformer & Decoder Transformer & Raw trades & Continuous & $O(L)$ & $O(L)$ KV-cache & MTPP + JEPA + Sum + VICReg \\
+TickSSM v1 \citep{pandey2026tickssm} & $\Delta t$-ZOH Selective SSM & Raw trades (6d) & Continuous & $O(1)$ & 171\,KB constant & MTPP + JEPA + Sum + VICReg \\
+\textbf{TickSSM v2 (Ours)} & \textbf{$\Delta t$-ZOH SSM ($a_{\min}{=}10^{-4}$)} & \textbf{Raw trades (9d)} & \textbf{Continuous} & \textbf{$O(1)$} & \textbf{171\,KB constant} & \textbf{MTPP + Shock-JEPA + Clock + VICReg} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+% ============================================================================
+\section{Method}
+\label{sec:method}
+
+We first present the scale-invariant continuous-time backbone (Section~\ref{sec:backbone}), then formalize the effect of exogenous shocks on asynchronous latent prediction (Section~\ref{sec:shock_theory}), and finally detail the complete self-supervised pretraining objective and $O(1)$ inference algorithm (Section~\ref{sec:objectives}). Figure~\ref{fig:arch} provides an overview of the architecture.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig1_architecture.pdf}
+  \caption{Overview of TickSSM v2. Left: the continuous-time unit-DC-gain ZOH Selective SSM block couples discretization directly to physical inter-arrival time $\Delta t_i$ with an ultra-slow decay floor ($a_{\min} = 10^{-4}\text{ s}^{-1}$), running as an $O(\log L)$ parallel scan in training and an exact $O(1)$ streaming step (171\,KB constant state) at inference. Right: self-supervised pretraining across 63 multi-market shards combines Log-Normal Mixture MTPP, Shock-Conditioned Market-JEPA, a 579-parameter Clock-Time Summary Head, and VICReg decorrelation.}
+  \label{fig:arch}
+\end{figure}
+
+\subsection{Scale-Invariant Continuous-Time Backbone and Stability}
+\label{sec:backbone}
+
+Let $\mathcal{S} = \{e_i = (t_i, m_i)\}_{i=1}^{N}$ denote an asynchronous trade stream with microsecond timestamps $t_i$ and physical inter-arrival times $\Delta t_i = (t_i - t_{i-1}) \times 10^{-6} \ge 0$. A strictly causal, zero-lookahead C++20 sharder maps each event to a 9-dimensional scale-invariant input vector:
+\begin{equation}
+\begin{aligned}
+x_i = \Big[\,& \log(1 + \Delta t_i / \tau_0),\; s_i,\; \log q_i,\; z_{\log q, i},\; \operatorname{arcsinh}(\Delta p_i),\; \operatorname{arcsinh}(r_i), \\
+& \operatorname{arcsinh}\!\left(\frac{r_i}{\sigma_{300\text{s}}(t_i) + 1}\right),\; \log(1 + \sigma_{30\text{s}}(t_i)),\; \log(1 + \sigma_{300\text{s}}(t_i)) \,\Big] \in \mathbb{R}^{9},
+\end{aligned}
+\label{eq:v2_inputs}
+\end{equation}
+where $\tau_0 = 10^{-3}\text{ s}$, $s_i \in \{-1, +1\}$ is trade direction, $q_i$ is trade size with rolling z-score $z_{\log q, i}$, $\Delta p_i$ is tick price change, $r_i$ is log-return in basis points, and $\sigma_{w}$ denotes causal rolling realized volatility over $w \in \{30, 300\}\text{ s}$. Normalizing instantaneous returns by trailing 300-second volatility places high-volatility crypto futures, low-volatility FX, and bounded prediction markets on a common dimensionless scale while exposing medium- and slow-horizon regime levels.
+
+An MLP input projection maps $x_i$ into $d_{\mathrm{model}} = 192$ dimensions, followed by six $\Delta t$-conditioned Selective SSM blocks ($d_{\mathrm{state}} = 16$, $d_{\mathrm{conv}} = 4$, expansion factor 2) and final \texttt{RMSNorm}. Within each block, the effective step size couples input selectivity with physical inter-arrival time:
+\begin{equation}
+\Delta_i^{\mathrm{eff}} = \operatorname{softplus}\!\left(W_\Delta \tilde{x}_i + w_t \log(1 + \Delta t_i / \tau_0)\right), \qquad a_i = \exp\!\left(-\Delta_i^{\mathrm{eff}} \odot e^{A_{\log}}\right),
+\label{eq:dt_eff}
+\end{equation}
+where $e^{A_{\log}}$ is initialized log-uniformly across $[a_{\min}, 2.0]\text{ s}^{-1}$ with $a_{\min} = 10^{-4}\text{ s}^{-1}$ ($50\times$ slower than v1's $0.005\text{ s}^{-1}$, extending slow state memory up to $10{,}000\text{ s}$ across sparse venues). The latent state evolves under exact unit-DC-gain Zero-Order Hold discretization:
+\begin{equation}
+\mathbf{s}_i = a_i \odot \mathbf{s}_{i-1} + (1 - a_i) \odot (\tilde{x}_i \otimes B_i).
+\label{eq:zoh}
+\end{equation}
+
+\begin{proposition}[Bounded Streaming State Stability]
+\label{prop:bounded}
+For any decay floor $a_{\min} > 0$, any non-negative inter-arrival sequence $\{\Delta t_i\}_{i \ge 1}$, and bounded input injections $\|\tilde{x}_i \otimes B_i\|_\infty \le M$, the unit-DC-gain ZOH recurrence~\eqref{eq:zoh} initialized at $\mathbf{s}_0 = \mathbf{0}$ satisfies $\|\mathbf{s}_i\|_\infty \le M$ for all $i \ge 1$, independent of stream length $N$ and arrival-rate regime.
+\end{proposition}
+The proof follows by induction on the componentwise convex combination in~\eqref{eq:zoh} and is provided in Appendix~\ref{app:proofs}.
+
+\subsection{Exogenous Shocks in Asynchronous Latent Prediction}
+\label{sec:shock_theory}
+
+Multi-horizon Market-JEPA trains an online encoder $f_\theta$ to predict the future representation $u_{t+H} = \operatorname{sg}(f_{\bar{\theta}}(x_{1:t+H}))$ produced by an EMA target encoder at event horizons $H \in \{16, 64, 192, 384\}$. In high-frequency markets, however, much of the transition from $t$ to $t+H$ is driven by exogenous order-flow or news shocks $c_{t \to t+H}$ that cannot be inferred from history $x_{1:t}$ alone. Following the latent factor analysis of \citet{wang2026mcjepa}, consider the decomposition:
+\begin{equation}
+u_{t+H} = \alpha(x_{1:t}) + B(x_{1:t}) \phi(c_{t \to t+H}) + \varepsilon_{t,H},
+\label{eq:factor_model}
+\end{equation}
+where $\alpha(x_{1:t})$ is the predictable state drift, $B(x_{1:t})$ is the state-dependent shock sensitivity (fragility), $\phi(c_{t \to t+H})$ is the realized exogenous shock with mean $m$ and positive-definite covariance $\Sigma_\phi \succ 0$ independent of $x_{1:t}$, and $\mathbb{E}[\varepsilon_{t,H} \mid x_{1:t}, c_{t \to t+H}] = 0$.
+
+\begin{proposition}[Shock-Conditioned Latent Supervision]
+\label{prop:shock}
+Under~\eqref{eq:factor_model}, let $h_t = f_\theta(x_{1:t})$ be a causal representation.
+\begin{enumerate}
+  \item[(a)] The minimum unconditional squared prediction error over all representations is $\mathbb{E}\|B(x_{1:t})(\phi(c_{t \to t+H}) - m)\|^2 + \mathbb{E}\|\varepsilon_{t,H}\|^2$, attained if and only if the conditional mean $\bar{u}(x_{1:t}) = \alpha(x_{1:t}) + B(x_{1:t})m$ is recoverable from $h_t$.
+  \item[(b)] Conditioning the predictor on realized shocks $c_{t \to t+H}$ reduces the minimum error to $\mathbb{E}\|\varepsilon_{t,H}\|^2$, attained if and only if both $\alpha(x_{1:t})$ and the shock sensitivity $B(x_{1:t})$ are recoverable from $h_t$.
+\end{enumerate}
+\end{proposition}
+
+Proposition~\ref{prop:shock} (proof in Appendix~\ref{app:proofs}) motivates routing realized exogenous window shocks through state-dependent loadings computed from $h_t$: rather than penalizing the encoder for unforeseeable jumps, conditioning converts realized shocks into supervision for liquidity fragility and tail-jump susceptibility.
+
+\subsection{Multi-Objective Self-Supervised Pretraining and \texorpdfstring{$O(1)$}{O(1)} Inference}
+\label{sec:objectives}
+
+We pretrain TickSSM v2 across 63 strictly disjoint multi-market shards (40 Binance USD-M crypto futures shards, 3 NASDAQ equity shards \texttt{INTC/GOOG/AMZN}, 10 days of Spot FX \texttt{EURUSDT}, and 10 days of Spot Gold \texttt{PAXGUSDT}) using inverse-square-root shard weighting $w(s) \propto N_s^{-0.5}$ so smaller non-crypto markets receive balanced gradient updates without collapsing liquid futures representations. No symbol identifiers are provided to the encoder. The pretraining objective sums five strictly self-supervised terms:
+
+\paragraph{Shock-Conditioned Market-JEPA.}
+For each event horizon $H \in \{16, 64, 192, 384\}$, we form the detached exogenous window shock $c_{t \to t+H} = [\operatorname{arcsinh}(r_{t \to t+H}),\, \log(1 + \Delta T_{t \to t+H})] \in \mathbb{R}^2$ from the cumulative window return and elapsed wall-clock time. A factor-structured predictor modulates the base forecast through zero-initialized loadings $\beta(h_t)$:
+\begin{equation}
+\hat{h}_{t+H} = g_H(h_t) + \beta(h_t) \odot \phi\!\left(\operatorname{sg}(c_{t \to t+H})\right),
+\label{eq:shock_jepa}
+\end{equation}
+supervised against the EMA target $u_{t+H}$ via Smooth-L1 loss ($\mathcal{L}_{\mathrm{JEPA}}$). Both $\phi$ and $\beta$ are privileged training-only modules discarded at deployment, while $\|\beta(h_t)\|_2$ serves as an unsupervised shock-fragility score.
+
+\paragraph{Clock-Time Multi-Horizon Summary Head.}
+To bridge event-clock and physical wall-clock horizons across heterogeneous arrival rates, a 579-parameter linear head $\hat{\mathbf{y}}_t^{\mathrm{clk}} = W_{\mathrm{clk}} h_t \in \mathbb{R}^3$ predicts strictly causal wall-clock targets $[\log(1 + \mathrm{RV}_{10\text{s}}),\, \log(1 + \mathrm{RV}_{60\text{s}}),\, \log(1 + N_{5\text{s}})]$ under boundary-masked Smooth-L1 loss ($\lambda_{\mathrm{clk}} = 4.0$, with $2\times$ weight on 60-second volatility). This head also provides zero-shot risk forecasts on sparse venues without fitting any downstream probe.
+
+\paragraph{Next-Event MTPP, Event Summaries, and VICReg.}
+Following \citet{pandey2026tickssm}, we retain an intensity-free 8-component Log-Normal Mixture MTPP head \citep{shchur2020intensity} for next-event inter-arrival time and marks ($s_{t+1}, q_{t+1}, \Delta p_{t+1}$), an event-window summary head over $H \in \{16, 64, 192, 384\}$, and VICReg variance-covariance regularization \citep{bardes2022vicreg} ($\lambda_{\mathrm{VIC}} = 1.0$) to prevent dimensional collapse.
+
+\begin{algorithm}[t]
+\caption{\texttt{TickSSM v2.step}: Exact $O(1)$ Streaming Inference Step (171\,KB Constant State)}
+\label{alg:step}
+\begin{algorithmic}[1]
+\Require Causal event vector $x_i \in \mathbb{R}^{9}$, physical $\Delta t_i \ge 0$, layer states $\{(\mathbf{c}^{(\ell)}, \mathbf{s}^{(\ell)})\}_{\ell=1}^{6}$
+\State $h \leftarrow \mathrm{MLP}_{\mathrm{in}}(x_i) \in \mathbb{R}^{192}$
+\For{$\ell = 1$ to $6$}
+  \State $u, z \leftarrow \mathrm{Split}(\mathrm{Linear}_{\mathrm{proj}}^{(\ell)}(\mathrm{RMSNorm}(h)))$; update depthwise Conv1D ring buffer $\mathbf{c}^{(\ell)}$ ($d_{\mathrm{conv}} = 4$)
+  \State $\Delta_i^{\mathrm{eff}} \leftarrow \mathrm{softplus}(W_\Delta^{(\ell)} \tilde{x} + w_t^{(\ell)} \log(1 + \Delta t_i / \tau_0))$; \quad $a_i \leftarrow \exp(-\Delta_i^{\mathrm{eff}} \odot e^{A_{\log}^{(\ell)}})$
+  \State $\mathbf{s}^{(\ell)} \leftarrow a_i \odot \mathbf{s}^{(\ell)} + (1 - a_i) \odot (\tilde{x} \otimes B_i)$; \quad $h \leftarrow h + \mathrm{Linear}_{\mathrm{out}}^{(\ell)}(\mathrm{SiLU}(z) \odot (C_i^\top \mathbf{s}^{(\ell)} + D^{(\ell)} \tilde{x}))$
+\EndFor
+\State $h_i \leftarrow \mathrm{RMSNorm}(h)$; \quad $\hat{\mathbf{y}}_i^{\mathrm{clk}} \leftarrow W_{\mathrm{clk}} h_i$
+\State \Return Representation $h_i \in \mathbb{R}^{192}$, zero-shot clock forecast $\hat{\mathbf{y}}_i^{\mathrm{clk}} \in \mathbb{R}^3$, updated states
+\end{algorithmic}
+\end{algorithm}
+
+% ============================================================================
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Datasets and strict temporal isolation.}
+Pretraining uses 63 disjoint shards spanning crypto futures (\texttt{BTC/ETH/BNB/DOGE/XRP} across early historical dates), 3 NASDAQ LOBSTER equity shards (\texttt{INTC}, \texttt{GOOG}, \texttt{AMZN}), 10 days of Spot FX (\texttt{EURUSDT}), and 10 days of Spot Gold (\texttt{PAXGUSDT}). All evaluation symbols (\texttt{SUIUSDT}, \texttt{SOLUSDT}, \texttt{AAPL}, \texttt{MSFT}, \texttt{SPY}), out-of-time dates (\texttt{2025-01-16} to \texttt{2025-01-20}, \texttt{2026-10-01} to \texttt{2026-11-29}, \texttt{2026-12-01} to \texttt{2026-12-03}), and live Polymarket prediction-market CLOBs (0 training shards) are held strictly disjoint. Within every evaluation shard, downstream probes use purged chronological splits with an explicit event embargo between train, validation, and test partitions.
+
+\paragraph{Baselines.}
+We compare TickSSM v2 against four families of baselines: (i) \emph{Econometric fixed-clock}: multi-scale HAR \citep{corsi2009har} computed on strictly causal 1s, 5s, 30s, and 300s bars, and EWMA volatility; (ii) \emph{Gradient-boosted trees}: LightGBM trained on all 20 causal microstructure features (rolling OFI, arrival rates, volatility, volume, and returns across 1s to 300s); (iii) \emph{Matched event-level Transformer}: \texttt{EventTransformer} (3.24M parameters, identical MTPP + JEPA + Summary + VICReg pretraining); and (iv) \emph{Open-source time-series foundation models}: frozen Kronos-small (24.7M, OHLCVA K-lines) \citep{shi2025kronos} and Chronos-Bolt-Small (48M, 5-second bars) \citep{ansari2024chronos}, alongside TickSSM v1 (2.73M) \citep{pandey2026tickssm}.
+
+\paragraph{Evaluation protocol and metrics.}
+Following the multi-category probing protocol of \citet{wang2026mcjepa}, we freeze every neural encoder, extract stateful causal representations $h_t$ across each shard, and fit Ridge or Logistic regression probes across seven strictly causal targets grouped into \emph{Risk and Volatility} (10s and 60s realized volatility, 30s tail-jump classification AUROC), \emph{Liquidity and Order Flow} (5s arrival count, 5s order-flow imbalance), and \emph{Short-Horizon Returns} (5s and 30s returns). We report Spearman RankIC, Pearson IC, out-of-sample $R^2$, AUROC, QLIKE volatility loss \citep{patton2011volatility}, \texttt{RankMe} effective representation rank \citep{garrido2023rankme}, and paired two-sided Wilcoxon signed-rank tests across shards and days. Full target and economic metric definitions are in Appendix~\ref{app:targets}, and training hyperparameters are in Appendix~\ref{app:hparams}.
+
+\subsection{Multi-Category Probing Across 24 Futures Shards}
+\label{sec:futures}
+
+Table~\ref{tab:futures7} reports frozen-representation probing results averaged across all 24 full-day futures shards (40.97M events across \texttt{BTCUSDT}, unseen \texttt{SUIUSDT}, and unseen \texttt{SOLUSDT}, including 23-month out-of-time December 2026 shards).
+
+\begin{table}[t]
+\centering
+\caption{Multi-category probing across 24 held-out futures shards (40.97M events). Regression targets report Spearman RankIC; Jump-30s reports AUROC; the final column reports out-of-sample RV-60s $R^2$. \textbf{Bold} and \underline{underlined} entries mark the best and second-best scores in each column.}
+\label{tab:futures7}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccccccc}
+\toprule
+& \multicolumn{4}{c}{Risk \& Volatility} & \multicolumn{3}{c}{Liquidity \& Flow} & \multicolumn{3}{c}{Returns} & \multicolumn{1}{c}{Calib.} \\
+\cmidrule(lr){2-5} \cmidrule(lr){6-8} \cmidrule(lr){9-11} \cmidrule(lr){12-12}
+Method & RV-10s & RV-60s & Jump-30s & Avg & Cnt-5s & OFI-5s & Avg & Ret-5s & Ret-30s & Avg & RV-60s $R^2$ \\
+\midrule
+HAR (1s/5s/30s/300s) & $+0.622$ & $+0.650$ & $0.723$ & $0.665$ & $+0.660$ & $+0.197$ & $0.429$ & $+0.033$ & $+0.009$ & $0.021$ & $+0.143$ \\
+LightGBM (20 feats) & $+0.642$ & $+0.598$ & $0.610$ & $0.617$ & $\mathbf{+0.723}$ & $+0.188$ & $0.456$ & $+0.124$ & $+0.028$ & $0.076$ & $-0.685$ \\
+EventTransformer (3.24M) & $+0.636$ & $+0.635$ & $0.627$ & $0.633$ & $+0.666$ & $+0.217$ & $0.442$ & $+0.158$ & $\mathbf{+0.054}$ & $0.106$ & $+0.094$ \\
+\midrule
+TickSSM v1 (2.73M) & $\mathbf{+0.683}$ & $\mathbf{+0.675}$ & $0.689$ & $0.682$ & \underline{$+0.721$} & $\mathbf{+0.246}$ & $\mathbf{0.484}$ & $\mathbf{+0.180}$ & $+0.049$ & \underline{$0.115$} & $+0.223$ \\
+\quad + Scale-Inv \& Multi-Mkt & $+0.669$ & $+0.663$ & $0.728$ & $0.687$ & $+0.702$ & \underline{$+0.240$} & $0.471$ & $\mathbf{+0.180}$ & \underline{$+0.053$} & $\mathbf{0.117}$ & $+0.222$ \\
+\quad + Clock-Time Head & \underline{$+0.678$} & \underline{$+0.673$} & \underline{$0.740$} & \underline{$0.697$} & $+0.711$ & \underline{$+0.240$} & \underline{$0.476$} & $+0.175$ & $+0.049$ & $0.112$ & \underline{$+0.245$} \\
+TickSSM v2 (+ Shock-JEPA) & \underline{$+0.678$} & $+0.672$ & $\mathbf{0.753}$ & $\mathbf{0.701}$ & $+0.712$ & $+0.239$ & \underline{$0.476$} & $+0.172$ & $+0.048$ & $0.110$ & $\mathbf{+0.248}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Unified risk, calibration, and statistical significance.}
+Across all seven targets (unweighted mean of RankIC on the six regression targets and AUROC on Jump-30s), TickSSM v2 achieves the highest combined score (0.468 vs.\ 0.463 for v1, 0.428 for \texttt{EventTransformer}, 0.416 for LightGBM, and 0.413 for HAR). Figure~\ref{fig:futures_dist} visualizes the per-shard paired advantage over HAR (21/24 wins) alongside the multi-category probing profile across all six core targets. The largest gains occur in Risk and Volatility, where TickSSM v2 ranks first in category average (0.701), first in 30-second tail-jump AUROC (0.753, $+0.064$ over v1 and $+0.126$ over \texttt{EventTransformer}), and first in 60-second volatility calibration ($R^2 = +0.248$). Paired two-sided Wilcoxon tests on RV-60s Pearson IC ($+0.560$) confirm significant wins over HAR (21/24 shards, $p = 3.66 \times 10^{-5}$), LightGBM (20/24, $p = 2.39 \times 10^{-4}$), and \texttt{EventTransformer} (20/24, $p = 6.39 \times 10^{-5}$); on 5-second arrival count, TickSSM v2 beats \texttt{EventTransformer} on 24/24 shards ($p = 1.19 \times 10^{-7}$). The frozen 192-dimensional embedding space remains collapse-free with a \texttt{RankMe} effective rank of $97.3 / 192$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_futures_24shard_dist.pdf}
+  \caption{(a) Per-shard paired RV-60s Pearson IC comparison across all 24 held-out futures shards (\texttt{BTCUSDT}, unseen \texttt{SUIUSDT}, and unseen \texttt{SOLUSDT}): points above the dashed diagonal denote wins for TickSSM v2 (21/24 vs.\ HAR, Wilcoxon $p = 3.66 \times 10^{-5}$). (b) Mean probing performance across Risk, Liquidity, and Return targets over 40.97M events.}
+  \label{fig:futures_dist}
+\end{figure}
+
+\subsection{Direct Head-to-Head Against Open-Source Foundation Models}
+\label{sec:tsfm}
+
+Table~\ref{tab:tsfm} and Figure~\ref{fig:tsfm_ablation}(a) compare TickSSM v2 directly against frozen Kronos-small (24.7M) and Chronos-Bolt-Small (48M) on the exact same 640 aligned 5-second evaluation windows (160 windows across four shards: \texttt{BTC Jan25}, unseen \texttt{SUI}, unseen \texttt{SOL}, and 23-month out-of-time \texttt{BTC Dec26}). Despite being $9\times$ smaller than Kronos-small and $17\times$ smaller than Chronos-Bolt-Small, TickSSM v2 ranks first across all six models ($+0.212$ Vol-60s IC, $R^2 = +0.04$), achieving $3.37\times$ higher volatility correlation than Kronos-small ($+0.063$) and $2.02\times$ higher than Chronos-Bolt-Small ($+0.105$).
+
+\begin{table}[t]
+\centering
+\caption{Direct head-to-head comparison on 640 aligned 5-second windows (4 shards) against open-source time-series foundation models. \textbf{Bold} and \underline{underlined} entries mark best and second-best scores.}
+\label{tab:tsfm}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Model & Params & Input Granularity & Step Cost & Vol-60s IC & Vol-60s $R^2$ \\
+\midrule
+Kronos-small \citep{shi2025kronos} & 24.7M & 5s OHLCVA bars & $O(L)$ & $+0.063$ & $-0.14$ \\
+Chronos-Bolt-Small \citep{ansari2024chronos} & 48.0M & 5s return bars & $O(L)$ & $+0.105$ & $-0.09$ \\
+HAR (1s/5s/30s/300s) & $<1$K & 1s resampled bars & $O(1)$ & \underline{$+0.195$} & \underline{$+0.01$} \\
+EventTransformer & 3.24M & Raw trade stream & $O(L)$ & $+0.178$ & $-0.03$ \\
+TickSSM v1 & 2.73M & Raw trades (6d) & $O(1)$ & $+0.161$ & $-0.02$ \\
+TickSSM v2 & 2.73M & Raw trades (causal) & $O(1)$ & $\mathbf{+0.212}$ & $\mathbf{+0.04}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig3_tsfm_and_ablation.pdf}
+  \caption{(a) Direct head-to-head Vol-60s Pearson IC on 640 aligned 5-second windows against open-source foundation models. (b) Controlled component progression across all 24 held-out futures shards, showing monotonic gains in 30-second tail-jump AUROC and 60-second volatility $R^2$ from TickSSM v1 to TickSSM v2.}
+  \label{fig:tsfm_ablation}
+\end{figure}
+
+\subsection{Cross-Market Transfer Across Five Venues}
+\label{sec:crossmarket}
+
+Table~\ref{tab:crossmarket} evaluates out-of-sample 60-second volatility transfer across five distinct asset classes and market microstructures: Spot Crypto (\texttt{BTC/ETH}), Spot FX (\texttt{EURUSDT}), Spot Gold (\texttt{PAXGUSDT}), unseen 2012 NASDAQ equities (\texttt{AAPL/MSFT/SPY}), and four live Polymarket prediction-market CLOBs (strictly zero-shot, zero training shards).
+
+\begin{table}[t]
+\centering
+\caption{Cross-market transfer on 60-second realized volatility (Spearman RankIC and out-of-sample $R^2$ in parentheses) across five venues. Polymarket CLOBs have zero pretraining shards (true zero-shot). \textbf{Bold} and \underline{underlined} mark best and second-best RankIC per venue.}
+\label{tab:crossmarket}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Method & Spot Crypto & Spot FX & Spot Gold & Unseen NASDAQ & Polymarket CLOB (0-shot) \\
+\midrule
+HAR (1s/5s/30s/300s) & \underline{$+0.448$} ($-0.14$) & $+0.717$ ($-1.19$) & $+0.593$ ($-1.87$) & $\mathbf{+0.395}$ ($-1.42$) & $+0.276$ ($-8.88$) \\
+LightGBM (20 feats) & $\mathbf{+0.453}$ ($-0.06$) & $\mathbf{+0.794}$ ($+0.66$) & $\mathbf{+0.635}$ ($+0.25$) & \underline{$+0.244$} ($-0.84$) & $+0.350$ ($-0.22$) \\
+TickSSM v1 & $+0.342$ ($+0.02$) & $+0.722$ ($+0.58$) & $+0.540$ ($+0.17$) & $+0.116$ ($-1.24$) & $+0.300$ ($-5.51$) \\
+TickSSM v2 (Zero-Shot) & $+0.371$ ($+0.09$) & $+0.684$ ($+0.41$) & $+0.551$ ($+0.19$) & $+0.121$ ($-0.89$) & \underline{$+0.379$} ($-0.41$) \\
+TickSSM v2 (RidgeCV) & $+0.399$ ($+0.15$) & \underline{$+0.753$} ($+0.65$) & \underline{$+0.599$} ($+0.27$) & $+0.153$ ($-0.77$) & $\mathbf{+0.407}$ ($-0.25$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+TickSSM v2 improves over TickSSM v1 on all five venues in both RankIC and calibration $R^2$ (Figure~\ref{fig:crossmarket_5venue}(a)). On live Polymarket CLOBs, TickSSM v2 ranks first overall ($+0.407$ with validation-tuned RidgeCV, and $+0.379$ strictly zero-shot via the Clock-Time Summary Head without fitting any probe), outperforming both LightGBM ($+0.350$) and HAR ($+0.276$, $R^2 = -8.88$). On Spot Crypto, combining HAR with TickSSM v2 residuals reaches $+0.505$ RankIC, confirming orthogonal continuous-time microstructure signal. We also transparently note two remaining gaps: LightGBM leads on Spot FX ($+0.794$ vs.\ $+0.753$) and Spot Gold ($+0.635$ vs.\ $+0.599$), and HAR leads on single-day 2012 NASDAQ equities ($+0.395$ vs.\ $+0.153$). Section~\ref{sec:ablations} diagnoses the exact microstructure causes of both gaps.
+
+\subsection{Controlled Ablations and Unsupervised Shock-Fragility Analysis}
+\label{sec:ablations}
+
+Figure~\ref{fig:tsfm_ablation}(b) and the lower block of Table~\ref{tab:futures7} isolate each component of TickSSM v2 relative to TickSSM v1 under identical evaluation splits. Adding scale-invariant causal inputs, $a_{\min} = 10^{-4}\text{ s}^{-1}$, and multi-market pretraining raises 30-second tail-jump AUROC from $0.689$ to $0.728$ while preserving return accuracy. Adding the 579-parameter Clock-Time Summary Head raises jump AUROC further to $0.740$, boosts RV-60s $R^2$ from $+0.222$ to $+0.245$, and enables true zero-shot risk forecasting on sparse venues. Finally, adding Shock-Conditioned Market-JEPA pushes Jump-30s AUROC to $0.753$ and RV-60s $R^2$ to $+0.248$ at zero inference latency cost.
+
+\paragraph{Unsupervised shock-fragility exposure.}
+Consistent with Proposition~\ref{prop:shock}, the Euclidean norm of the learned shock-loading vector $\|\beta(h_t)\|_2$ tracks future realized volatility without any supervised labels or fitted probe parameters. Across all 24 held-out futures shards, $\|\beta(h_t)\|_2$ achieves a mean $|\mathrm{RankIC}|$ of $0.201$ with 60-second realized volatility; on Spot FX it reaches $0.215$, and strictly zero-shot on live Polymarket CLOBs it reaches $0.242$ $|\mathrm{RankIC}|$ and $0.591$ Jump-30s AUROC (Figure~\ref{fig:crossmarket_5venue}(b)).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_crossmarket_5venue.pdf}
+  \caption{(a) Cross-market 60-second volatility RankIC across five venues, including zero-shot live Polymarket CLOBs (0 training shards). (b) Unsupervised shock-fragility exposure $\|\beta(h_t)\|_2$ mean $|\mathrm{RankIC}|$ with future 60-second realized volatility using zero supervised labels.}
+  \label{fig:crossmarket_5venue}
+\end{figure}
+
+\paragraph{Diagnostic analysis: scale attenuation and bid-ask bounce.}
+To understand why TickSSM v2 trails LightGBM on Spot FX and Gold and trails HAR on 2012 NASDAQ equities, we probed the raw 9-dimensional causal inputs directly against the frozen backbone states on identical purged splits. On Spot FX and Spot Gold, raw 9-dim inputs achieve $+0.815$ and $+0.673$ Vol-60s RankIC, whereas the 192-dim post-\texttt{RMSNorm} backbone state yields $+0.753$ and $+0.580$, indicating that passing slow volatility channels through six nonlinear blocks and variance-equalizing regularization attenuates radial scale on low-volatility venues. On 2012 NASDAQ equities (where 49\% to 90\% of consecutive trades occur at zero price change), adding three strictly causal arrival-intensity and fast-volatility channels ($\log(1+\sigma_{5\text{s}})$, $\log(1+\lambda_{30\text{s}})$, $\log(1+\lambda_{300\text{s}})$) raises linear-probe RankIC by $+0.432$ on \texttt{SPY} ($+0.083 \to +0.514$) and $+0.231$ on \texttt{AAPL}. We also verified empirically that naively routing all raw tick inputs through an unconstrained linear skip around \texttt{RMSNorm} creates a 1-tick shortcut for the next-event MTPP head, degrading out-of-sample futures generalization; designing shortcut-free slow-regime residual pathways alongside multi-week equity pretraining is a promising direction for future work.
+
+\subsection{60-Consecutive-Day Continuous Out-of-Sample Backtest}
+\label{sec:backtest}
+
+To test long-horizon non-stationarity and economic value without cherry-picking calm regimes, we run a strictly rolling day-ahead continuous backtest over 60 consecutive days (\texttt{2026-10-01} to \texttt{2026-11-29}) on unseen \texttt{SUIUSDT} perpetual futures. On every calendar day $d$, each model's linear probe is fit strictly on day $d-1$ (with the neural backbone permanently frozen) and evaluated out-of-sample on day $d$ across statistical accuracy, Patton's QLIKE volatility loss \citep{patton2011volatility}, 95\% Value-at-Risk calibration error, and Adaptive Execution volatility-slippage reduction relative to TWAP.
+
+\begin{table}[t]
+\centering
+\caption{60-consecutive-day rolling day-ahead out-of-sample evaluation on unseen \texttt{SUIUSDT} (Oct 1 to Nov 29, 2026). Win rates vs.\ baselines report paired two-sided Wilcoxon $p$-values in Appendix~\ref{app:sig}. \textbf{Bold} and \underline{underlined} mark best and second-best per column.}
+\label{tab:60day}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Method & Vol-60s RankIC $\uparrow$ & Pearson IC $\uparrow$ & QLIKE $\downarrow$ & VaR-95 Err (pp) $\downarrow$ & Exec Save vs.\ TWAP $\uparrow$ \\
+\midrule
+EWMA & $+0.756$ & $+0.405$ & \underline{$2.521$} & $1.92$ & $+36.2\%$ \\
+HAR (1s/5s/30s/300s) & $+0.787$ & $+0.471$ & $2.871$ & $1.68$ & $+39.6\%$ \\
+LightGBM (20 feats) & $+0.793$ & $+0.453$ & $7.236$ & $2.15$ & $+40.1\%$ \\
+EventTransformer & $+0.752$ & $+0.450$ & $3.184$ & $1.84$ & $+37.4\%$ \\
+TickSSM v1 & \underline{$+0.796$} & \underline{$+0.493$} & $3.637$ & \underline{$1.61$} & \underline{$+40.3\%$} \\
+TickSSM v2 & $\mathbf{+0.799}$ & $\mathbf{+0.506}$ & $\mathbf{2.300}$ & $\mathbf{1.49}$ & $\mathbf{+40.5\%}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig2_60day_continuous.pdf}
+  \caption{Continuous 60-day rolling out-of-sample backtest on unseen \texttt{SUIUSDT} (Oct 1 to Nov 29, 2026). (a) 7-day rolling Spearman RankIC on 60-second realized volatility. (b) Cumulative average adaptive execution slippage reduction relative to TWAP across all 60 consecutive days.}
+  \label{fig:60day}
+\end{figure}
+
+Table~\ref{tab:60day} and Figure~\ref{fig:60day} show that TickSSM v2 ranks first on every metric over the full two-month horizon. Note that absolute RankIC levels in this bar-level day-ahead protocol ($+0.752$ to $+0.799$) are higher than in the event-level single-day spot evaluations of Table~\ref{tab:crossmarket} ($+0.40$ to $+0.45$) because predictions and targets are aggregated over non-overlapping 60-second clock bars across full 24-hour sessions, where diurnal volatility clustering lifts even simple EWMA persistence to $+0.756$ and HAR to $+0.787$; every test day $d$ uses a probe fit strictly on prior calendar day $d-1$ with zero lookahead. It achieves $+0.799$ mean RankIC (beating \texttt{EventTransformer} on 59/60 days, $p = 4.2 \times 10^{-11}$, and HAR on 41/60 days, $p = 2.7 \times 10^{-3}$), leads Pearson IC on 52/60 days vs.\ HAR and 50/60 days vs.\ LightGBM, cuts QLIKE loss by 37\% relative to TickSSM v1 ($2.300$ vs.\ $3.637$) and $3.1\times$ relative to LightGBM ($7.236$), and delivers $+40.5\%$ adaptive execution slippage reduction vs.\ TWAP (beating \texttt{EventTransformer} on 58/60 days). Figure~\ref{fig:60day_pnl} further reports cumulative excess return over a naive constant-spread baseline in an Avellaneda-Stoikov market-making simulation \citep{avellaneda2008high} across the same 60 unbroken days: TickSSM v2 achieves $+54.4\%$ cumulative excess return, outperforming EWMA ($+19.0\%$), HAR ($+47.0\%$), and LightGBM ($+54.0\%$) at 171\,KB constant state (with \texttt{EventTransformer} reaching $+57.6\%$ at $O(L)$ KV-cache cost). Figure~\ref{fig:spike} illustrates how TickSSM v2 tracks sharp intraday volatility spikes on a 23-month out-of-time \texttt{BTCUSDT} window with tighter peak responsiveness than fixed-clock HAR. In a separate 4-asset long-only volatility-managed portfolio test over the same Oct to Nov 2026 period (during which the underlying crypto market fell $-43.86\%$), unhedged up-leveraging to $2\times$ produced negative returns ($-65\%$ to $-70\%$) for all forecasting models, underscoring that high-frequency volatility models should be deployed in market-neutral execution, risk budgeting, and spread-control workflows rather than unhedged directional leverage.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig5_60day_pnl.pdf}
+  \caption{Cumulative excess return over a naive constant-spread market maker in the 60-consecutive-day Avellaneda-Stoikov quoting backtest on unseen \texttt{SUIUSDT} (Oct 1 to Nov 29, 2026). All volatility models beat the constant-spread baseline; TickSSM v2 ($+54.4\%$) outperforms EWMA ($+19.0\%$), HAR ($+47.0\%$), and LightGBM ($+54.0\%$) with a constant 171\,KB state, while the $O(L)$ KV-cached \texttt{EventTransformer} reaches $+57.6\%$.}
+  \label{fig:60day_pnl}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/fig4_qualitative_spike.pdf}
+  \caption{Qualitative 60-second volatility tracking on a held-out 23-month out-of-time \texttt{BTCUSDT} window (\texttt{2026-12-01}). TickSSM v2 tracks sudden microstructure volatility surges and decays more closely than fixed-clock HAR.}
+  \label{fig:spike}
+\end{figure}
+
+\subsection{Institutional Economic Value and Streaming Inference Efficiency}
+\label{sec:economic_efficiency}
+
+Table~\ref{tab:econ24} summarizes institutional downstream economic metrics across all 24 held-out futures shards (40.97M events). On volatility-swap variance trading (evaluated against the EWMA implied-volatility benchmark), TickSSM v2 achieves the highest mean Sharpe ratio ($+264.9$ vs.\ $+250.8$ for v1, $+232.3$ for \texttt{EventTransformer}, $+227.8$ for HAR, and $+159.1$ for LightGBM) and the largest adaptive execution volatility-slippage savings relative to TWAP ($+27.0\%$), while cutting 95\% Value-at-Risk calibration error relative to both v1 and HAR.
+
+\begin{table}[t]
+\centering
+\caption{Institutional economic evaluation averaged across all 24 held-out futures shards (40.97M events). \textbf{Bold} and \underline{underlined} mark best and second-best per column.}
+\label{tab:econ24}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Method & Vol-Swap Sharpe $\uparrow$ & Exec Save vs.\ TWAP $\uparrow$ & VaR-95 Err (pp) $\downarrow$ & Streaming State \\
+\midrule
+EWMA & $0.0$ & $+15.1\%$ & $2.89$ & $<1$\,KB \\
+HAR (1s/5s/30s/300s) & $+227.8$ & $+25.0\%$ & $3.08$ & $<1$\,KB \\
+LightGBM (20 feats) & $+159.1$ & $+21.4\%$ & $3.17$ & Tree ensemble \\
+EventTransformer (3.24M) & $+232.3$ & $+25.2\%$ & $\mathbf{2.51}$ & $O(L)$ KV-cache (73.7\,MB at $L{=}8192$) \\
+TickSSM v1 (2.73M) & \underline{$+250.8$} & \underline{$+26.9\%$} & $3.17$ & 171\,KB constant \\
+TickSSM v2 (2.73M) & $\mathbf{+264.9}$ & $\mathbf{+27.0\%}$ & \underline{$2.64$} & 171\,KB constant \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Streaming compute and memory footprint.}
+Because Shock-Conditioned Market-JEPA ($\phi$, $\beta$) is discarded at deployment and the Clock-Time Summary Head adds only 579 parameters ($3 \times 192 + 3$) with zero recurrent state, TickSSM v2 retains the exact $O(1)$ per-tick step and 171\,KB constant state footprint of TickSSM v1 (six layers $\times$ $[384 \times 16$ SSM state $+ 384 \times 3$ Conv1D ring buffer$]$ in fp32). At a context length of $L = 8{,}192$ events, this yields $4.46\times$ lower median ($7.30\times$ lower p99) CPU per-tick latency and a $431\times$ smaller memory footprint than the parameter-matched KV-cached \texttt{EventTransformer} (73.7\,MB). Parallel scan outputs match sequential single-tick \texttt{step()} execution to machine precision ($< 10^{-5}$ maximum absolute error). Figure~\ref{fig:efficiency} summarizes the institutional economic Pareto frontier and constant-memory streaming scaling.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_streaming_efficiency.pdf}
+  \caption{(a) 24-shard institutional economic frontier comparing Vol-Swap Sharpe ratio against adaptive execution slippage reduction relative to TWAP; TickSSM v2 occupies the top-right Pareto-optimal corner. (b) Inference state memory versus streaming context length $L$: TickSSM v2 remains constant at 171\,KB while the parameter-matched \texttt{EventTransformer} KV-cache grows linearly to 73.7\,MB at $L = 8{,}192$ ($431\times$ larger) and 294.9\,MB at $L = 32{,}768$.}
+  \label{fig:efficiency}
+\end{figure}
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We introduced TickSSM v2, a self-supervised continuous-time state-space foundation model for high-frequency order flow that maintains an exact $O(1)$ per-tick step and a 171\,KB constant recurrent state. By combining 9-dimensional scale-invariant multi-market inputs, an ultra-slow decay floor ($a_{\min} = 10^{-4}\text{ s}^{-1}$), a 579-parameter Clock-Time Summary Head, and Shock-Conditioned Market-JEPA, TickSSM v2 achieves state-of-the-art risk, jump, and volatility calibration across 40.97M held-out futures events, outperforms $9\times$ to $17\times$ larger fixed-clock foundation models on aligned windows, transfers zero-shot to live prediction-market CLOBs, and sustains statistically significant gains across a continuous 60-day rolling out-of-sample backtest.
+
+% ============================================================================
+\section{Limitations}
+\label{sec:limitations}
+
+Several limitations merit careful discussion. First, our multi-market pretraining corpus remains heavily weighted toward cryptocurrency perpetual futures (40 of 63 shards), with only three single-day 2012 NASDAQ equity shards; broader multi-week equity and limit-order-book (L2/L3) depth pretraining is needed to close the remaining gap to fixed-clock HAR on tick-discretized equities with strong intraday seasonality. Second, TickSSM v2 operates on trade-tape streams (L1 executions) without full order-book queue depth, so liquidity imbalances visible only in limit-order cancellations are not directly observed. Third, Shock-Conditioned Market-JEPA conditions on single-asset realized window shocks rather than cross-asset panel factors; extending the conditioning module to synchronous multi-asset panels when cross-venue feeds are available is a natural next step. Fourth, our main results are trained with a single random seed due to compute constraints; multi-seed variance sweeps and longer-horizon multi-year continuous backtests remain important directions for future work.
+
+\section*{Reproducibility and Broader Impact}
+All code, C++20 zero-lookahead sharding scripts, evaluation suites, and pretrained TickSSM v2 checkpoints are released at \texttt{https://github.com/koderAP/tickssm} under an open license to support reproducible research on asynchronous financial streams. Because all models are trained exclusively on public anonymized trade-tape records without personal or proprietary order identifiers, the work poses no privacy risk; as with any volatility or risk-forecasting model, deployment in live markets requires independent risk controls and should not be interpreted as investment advice.
+
+% ============================================================================
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% ============================================================================
+\clearpage
+\appendix
+
+\section{Proofs of Propositions}
+\label{app:proofs}
+
+\paragraph{Proof of Proposition~\ref{prop:bounded}.}
+In~\eqref{eq:dt_eff}, $\Delta_i^{\mathrm{eff}} = \operatorname{softplus}(\cdot) > 0$ and $e^{A_{\log}} \ge a_{\min} > 0$, so every component of $a_i = \exp(-\Delta_i^{\mathrm{eff}} \odot e^{A_{\log}})$ satisfies $a_{i,k} \in (0, 1]$ and $1 - a_{i,k} \in [0, 1)$. For each coordinate $k$ of the unit-DC-gain ZOH update~\eqref{eq:zoh},
+\begin{equation}
+|s_{i,k}| \le a_{i,k} |s_{i-1,k}| + (1 - a_{i,k}) |(\tilde{x}_i \otimes B_i)_k| \le \max\!\left(\|\mathbf{s}_{i-1}\|_\infty,\, M\right).
+\end{equation}
+Since $\mathbf{s}_0 = \mathbf{0}$ satisfies $\|\mathbf{s}_0\|_\infty = 0 \le M$, induction over $i \ge 1$ yields $\|\mathbf{s}_i\|_\infty \le M$ for all $i \ge 1$, independent of stream length $N$ and arrival-rate distribution. \hfill $\square$
+
+\paragraph{Proof of Proposition~\ref{prop:shock}.}
+Omit indices and write $u = \alpha + B \phi + \varepsilon$, where $\alpha = \alpha(x)$, $B = B(x)$, $\phi$ is independent of $x$ with $\mathbb{E}[\phi] = m$ and $\operatorname{Cov}(\phi) = \Sigma_\phi \succ 0$, and $\mathbb{E}[\varepsilon \mid x, \phi] = 0$. Let $\bar{u}(x) = \mathbb{E}[u \mid x] = \alpha + Bm$.
+
+\emph{(a) Unconditional prediction.} Since $h = f_\theta(x)$ is a function of $x$, orthogonality of conditional expectations gives
+\begin{equation}
+\mathbb{E}\|u - P(h)\|^2 = \mathbb{E}\|\varepsilon\|^2 + \mathbb{E}\|B(\phi - m)\|^2 + \mathbb{E}\|\bar{u}(x) - P(h)\|^2.
+\end{equation}
+Minimizing over $P$ sets $P(h) = \mathbb{E}[\bar{u}(x) \mid h]$, leaving error $\mathbb{E}\|\varepsilon\|^2 + \mathbb{E}\|B(\phi - m)\|^2 + \mathbb{E}\|\delta_{\bar{u}}\|^2$ where $\delta_{\bar{u}} = \bar{u}(x) - \mathbb{E}[\bar{u}(x) \mid h]$. The floor is attained if and only if $\delta_{\bar{u}} = 0$ almost surely, which does not require recovering $B$ separately.
+
+\emph{(b) Shock-conditioned prediction.} Observing $(h, \phi)$, the Bayes-optimal predictor is $P^\star(h, \phi) = \mathbb{E}[\bar{u}(x) \mid h] + \mathbb{E}[B \mid h](\phi - m)$. Setting $\delta_B = B - \mathbb{E}[B \mid h]$, independence of $\phi - m$ from $(\delta_{\bar{u}}, \delta_B)$ eliminates cross terms and yields
+\begin{equation}
+\mathbb{E}\|u - P^\star(h, \phi)\|^2 = \mathbb{E}\|\varepsilon\|^2 + \mathbb{E}\|\delta_{\bar{u}}\|^2 + \mathbb{E}\operatorname{tr}\!\left(\delta_B \Sigma_\phi \delta_B^\top\right).
+\end{equation}
+Because $\Sigma_\phi \succ 0$, the trace penalty vanishes if and only if $\delta_B = 0$ almost surely. Hence the error floor $\mathbb{E}\|\varepsilon\|^2$ is attained if and only if both $\bar{u}(x)$ and $B$ (equivalently $\alpha$ and $B$) are recoverable from $h$. \hfill $\square$
+
+\section{Model Architecture and Training Hyperparameters}
+\label{app:hparams}
+
+Table~\ref{tab:hparams} summarizes the backbone dimensions, pretraining objectives, and optimization settings for TickSSM v2. All experiments were conducted on a single NVIDIA A40 GPU with a strict 12\,GB VRAM cap using BF16 mixed precision and block-level gradient checkpointing.
+
+\begin{table}[ht]
+\centering
+\caption{Architecture and pretraining hyperparameters for TickSSM v2.}
+\label{tab:hparams}
+\small
+\begin{tabular}{ll}
+\toprule
+Setting & Value \\
+\midrule
+Input dimension & 9 strictly causal scale-invariant channels \\
+Backbone layers / width ($d_{\mathrm{model}}$) & 6 $\Delta t$-ZOH SSM blocks / 192 \\
+State dimension ($d_{\mathrm{state}}$) / Conv1D ($d_{\mathrm{conv}}$) & 16 / 4 (expansion factor 2) \\
+Continuous-time decay floor ($a_{\min}$) & $10^{-4}\text{ s}^{-1}$ \\
+Trainable parameters / Inference state & 2.73M / 171\,KB constant \\
+\midrule
+JEPA horizons $H$ & $\{16, 64, 192, 384\}$ events \\
+EMA target momentum $\tau$ & 0.99 \\
+Clock-Time Summary weight ($\lambda_{\mathrm{clk}}$) & 4.0 ($2\times$ on RV-60s) \\
+VICReg weight ($\lambda_{\mathrm{VIC}}$) & 1.0 (final val $\mathrm{std} = 0.88$, RankMe $97.3/192$) \\
+Total training steps / Final val loss & 8,500 steps / $\mathrm{val\_total} = 6.1567$ \\
+Shard balancing & Inverse-square-root ($w(s) \propto N_s^{-0.5}$) \\
+Optimizer / LR / Schedule & AdamW, $10^{-3}$, linear warmup + cosine decay \\
+Precision / VRAM cap & BF16 AMP + grad checkpointing / 12.0\,GB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Downstream Targets and Economic Metrics}
+\label{app:targets}
+
+All seven downstream probing targets are computed strictly forward from event timestamp $t_i$ without lookahead:
+\begin{itemize}
+  \item \textbf{RV-10s / RV-60s}: square root of summed squared log-returns (bps) over $(t_i, t_i + 10\text{s}]$ and $(t_i, t_i + 60\text{s}]$, probed in $\log(1 + \mathrm{RV})$ space and mapped back via $\exp(\cdot) - 1$.
+  \item \textbf{Jump-30s}: binary indicator equal to 1 if any trade return in $(t_i, t_i + 30\text{s}]$ exceeds $4\times$ trailing 300-second volatility, evaluated by AUROC.
+  \item \textbf{Cnt-5s / OFI-5s}: $\log(1 + N_{5\text{s}})$ future trade count and signed volume imbalance over $(t_i, t_i + 5\text{s}]$.
+  \item \textbf{Ret-5s / Ret-30s}: cumulative mid-trade log-return (bps) over $(t_i, t_i + 5\text{s}]$ and $(t_i, t_i + 30\text{s}]$.
+\end{itemize}
+For the 60-day continuous backtest, Patton's QLIKE loss \citep{patton2011volatility} is $\mathrm{QLIKE}(\hat{\sigma}^2, \sigma^2) = \frac{\sigma^2}{\hat{\sigma}^2} - \log\!\left(\frac{\sigma^2}{\hat{\sigma}^2}\right) - 1$, and Adaptive Execution slippage savings measure the percentage reduction in volume-weighted realized volatility exposure achieved by inversely weighting child-order participation by predicted 60-second volatility relative to uniform TWAP.
+
+\section{Paired Statistical Significance Tests}
+\label{app:sig}
+
+Table~\ref{tab:sig} summarizes paired two-sided Wilcoxon signed-rank tests comparing TickSSM v2 against each baseline across both the 24 held-out futures shards and the 60 consecutive out-of-sample days on unseen \texttt{SUIUSDT}.
+
+\begin{table}[ht]
+\centering
+\caption{Paired two-sided Wilcoxon signed-rank tests for TickSSM v2 against competing baselines.}
+\label{tab:sig}
+\small
+\begin{tabular}{lllc}
+\toprule
+Evaluation Suite & Metric & Baseline & Win Rate ($p$-value) \\
+\midrule
+24 Futures Shards & RV-60s Pearson IC & HAR & 21 / 24 ($3.66 \times 10^{-5}$) \\
+24 Futures Shards & RV-60s Pearson IC & LightGBM & 20 / 24 ($2.39 \times 10^{-4}$) \\
+24 Futures Shards & RV-60s Pearson IC & EventTransformer & 20 / 24 ($6.39 \times 10^{-5}$) \\
+24 Futures Shards & Cnt-5s RankIC & EventTransformer & 24 / 24 ($1.19 \times 10^{-7}$) \\
+24 Futures Shards & Cnt-5s RankIC & HAR & 21 / 24 ($5.33 \times 10^{-5}$) \\
+\midrule
+60-Day Continuous & Vol-60s RankIC & EventTransformer & 59 / 60 ($4.20 \times 10^{-11}$) \\
+60-Day Continuous & Vol-60s RankIC & HAR & 41 / 60 ($2.70 \times 10^{-3}$) \\
+60-Day Continuous & Vol-60s Pearson IC & HAR & 52 / 60 ($< 10^{-6}$) \\
+60-Day Continuous & Vol-60s Pearson IC & LightGBM & 50 / 60 ($< 10^{-5}$) \\
+60-Day Continuous & Exec Save vs.\ TWAP & EventTransformer & 58 / 60 ($< 10^{-10}$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

@@ -1,64 +1,67 @@
-# TickSSM: Continuous-Time Selective State-Space Foundation Model for High-Frequency Order Flow
+# TickSSM v2: Continuous-Time Selective State-Space Foundation Model for High-Frequency Order Flow
 
-[![Paper PDF](https://img.shields.io/badge/Paper-PDF-b31b1b.svg)](paper/tickssm_arxiv.pdf)
-[![HuggingFace Weights](https://img.shields.io/badge/HuggingFace-TickSSM--2.7M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-2.7M)
+[![Paper PDF (v2)](https://img.shields.io/badge/Paper_v2-PDF-b31b1b.svg)](paper/tickssm_v2_report.pdf)
+[![Paper PDF (v1)](https://img.shields.io/badge/Paper_v1-PDF-7f7f7f.svg)](paper/tickssm_arxiv.pdf)
+[![HuggingFace v2 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--v2--2.7M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-v2-2.7M)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**TickSSM** is a self-supervised continuous-time order-flow foundation model built on a $\Delta t$-conditioned **Selective State-Space Model (SSM)** with exact **unit-DC-gain Zero-Order Hold (ZOH)** discretization, pretrained jointly with an intensity-free **Marked Temporal Point Process (MTPP)**, multi-horizon **Market-JEPA**, label-free multi-horizon stream summaries, and **VICReg** variance-covariance regularization.
+**TickSSM v2** is a strictly self-supervised continuous-time order-flow foundation model built on a $\Delta t$-conditioned **Selective State-Space Model (SSM)** with exact **unit-DC-gain Zero-Order Hold (ZOH)** discretization. Preserving the exact **$O(1)$ per-tick step** and **171 KB constant recurrent state** of v1 (`2.73M` parameters), TickSSM v2 introduces:
 
-![TickSSM Architecture](paper/figures/fig0_architecture.png)
+1. **9-Dimensional Scale-Invariant Causal Inputs & Ultra-Slow Decay Floor ($a_{\min} = 10^{-4}\text{ s}^{-1}$):** Normalizes instantaneous tick returns by trailing 300-second realized volatility and extends slow regime memory $50\times$ (up to $10{,}000\text{ s}$) across 63 inverse-square-root balanced multi-market shards (crypto futures, NASDAQ equities, spot FX, and spot gold).
+2. **Clock-Time Summary Head (`+579` params):** Aligns frozen recurrent states directly to physical wall-clock horizons (`RV-10s`, `RV-60s`, `Count-5s`), enabling true zero-shot risk forecasting on sparse venues.
+3. **Shock-Conditioned Market-JEPA:** Modulates multi-horizon latent predictions through state-dependent factor loadings $\beta(h_t)$ on detached exogenous window shocks during training (zero inference overhead), while $\|\beta(h_t)\|_2$ provides an interpretable label-free shock-fragility score.
 
----
+![TickSSM v2 Architecture](paper/figures/fig1_architecture.png)
 
-## Key Results (40.97M Held-Out Events across 24 Full-Day Shards)
+## Key Results
 
-Pretrained for 8 hours on an NVIDIA A40 (`4.58 GB` peak VRAM, `2.73M` params) across 8 Binance USD-M futures pairs (`BTC, ETH, BNB, XRP, DOGE, ADA, LINK, AVAX`; Jan 6 to 10, 2025) **without symbol identifiers**, and evaluated across **8 full days** (5 days Jan 2025 + **3 days Dec 2026 (23 months out-of-time, zero retraining)**) on `BTCUSDT` and zero-shot unseen `SUIUSDT` & `SOLUSDT`:
+### 1. Multi-Category Probing Across 24 Futures Shards (40.97M Held-Out Events)
 
-| Symbol (8 Days) | Model | Vol-60s IC (Mean ± SD) | Vol $R^2$ | Count-5s IC | Dec-2026 Vol IC (23mo OOT) |
-|---|---|---:|---:|---:|---:|
-| **`BTCUSDT`** (26.4M) | HAR (1s/5s/30s/300s bars) | `+0.376 ± 0.169` | `-0.00` | `+0.613` | `+0.368` |
-| | LightGBM (20 causal feats) | `+0.311 ± 0.213` | `-3.84` | `+0.708` | `+0.377` |
-| | EventTransformer (3.24M, 15k) | `+0.482 ± 0.092` | `-0.10` | `+0.673` | `+0.522` |
-| | **TickSSM (2.73M, Ours)** | **`+0.512 ± 0.093`** | **`+0.11`** | `+0.720` | **`+0.528`** |
-| | **LGB (Causal + TickSSM)** | `+0.312 ± 0.211` | `-3.24` | **`+0.726`** | `+0.374` |
-| **`SUIUSDT`** (Unseen, 6.2M) | HAR (1s/5s/30s/300s bars) | `+0.512 ± 0.181` | `+0.23` | `+0.679` | `+0.652` |
-| | LightGBM (20 causal feats) | `+0.430 ± 0.304` | `-0.19` | `+0.758` | `+0.674` |
-| | EventTransformer (3.24M, 15k) | `+0.563 ± 0.139` | `+0.24` | `+0.749` | `+0.691` |
-| | **TickSSM (2.73M, Ours)** | **`+0.600 ± 0.131`** | **`+0.30`** | `+0.765` | **`+0.721`** |
-| | **LGB (Causal + TickSSM)** | `+0.450 ± 0.298` | `-0.16` | **`+0.767`** | `+0.696` |
-| **`SOLUSDT`** (Unseen, 8.4M) | HAR (1s/5s/30s/300s bars) | `+0.472 ± 0.162` | `+0.20` | `+0.713` | `+0.569` |
-| | LightGBM (20 causal feats) | `+0.484 ± 0.127` | `+0.19` | `+0.794` | `+0.575` |
-| | EventTransformer (3.24M, 15k) | `+0.517 ± 0.128` | `+0.18` | `+0.766` | **`+0.658`** |
-| | **TickSSM (2.73M, Ours)** | **`+0.568 ± 0.113`** | **`+0.26`** | `+0.783` | `+0.655` |
-| | **LGB (Causal + TickSSM)** | `+0.491 ± 0.132` | `+0.20` | **`+0.801`** | `+0.585` |
+| Model | RV-10s | RV-60s | Jump-30s AUROC | Risk Avg | Cnt-5s | OFI-5s | Ret-5s | 7-Tgt Avg | RV-60s $R^2$ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| HAR (1s/5s/30s/300s) | `+0.622` | `+0.650` | `0.723` | `0.665` | `+0.660` | `+0.197` | `+0.033` | `0.413` | `+0.143` |
+| LightGBM (20 feats) | `+0.642` | `+0.598` | `0.610` | `0.617` | **`+0.723`** | `+0.188` | `+0.124` | `0.416` | `-0.685` |
+| EventTransformer (3.24M) | `+0.636` | `+0.635` | `0.627` | `0.633` | `+0.666` | `+0.217` | `+0.158` | `0.428` | `+0.094` |
+| TickSSM v1 (2.73M) | **`+0.683`** | **`+0.675`** | `0.689` | `0.682` | `+0.721` | **`+0.246`** | **`+0.180`** | `0.463` | `+0.223` |
+| **TickSSM v2 (2.73M)** | `+0.678` | `+0.672` | **`0.753`** | **`0.701`** | `+0.712` | `+0.239` | `+0.172` | **`0.468`** | **`+0.248`** |
 
-* **34.4× RankMe Effective-Rank Jump:** Exact ZOH + VICReg lifts zero-shot effective rank on unseen `SOLUSDT` from **`1.4 / 192`** (ablated Euler w/o VICReg) to **`48.2 / 192`**.
-* **Passive Market-Making Adverse-Selection Avoidance (24 Shards):** Cuts 30s adverse selection by **80%** (`+0.509 -> +0.103 bps/fill`, boosting net edge from `+0.491 -> +0.897 bps/fill` at 1 bps half-spread).
-* **Hot-Path $O(1)$ Streaming & Live Binance Futures Demo:** Flat **`1,103 µs` p50** and **`171 KB`** constant state (**`4.46×` p50 / `7.30×` p99 speedup** and **`431×` smaller state** than matched KV-cached Transformer at $L=8,192$). Includes [scripts/live_stream.py](scripts/live_stream.py) for real-time Binance USD-M Futures streaming.
+* **RankMe Effective Rank:** `97.3 / 192` (collapse-free).
+* **Direct Head-to-Head vs. Open-Source TSFMs (640 aligned 5s windows):** **TickSSM v2 (2.73M)** ranks **1st of all six models (`+0.212` Vol-60s IC, $R^2 = +0.04$)**, delivering **`3.37×`** higher IC than Kronos-small (24.7M, `+0.063`) and **`2.02×`** higher than Chronos-Bolt-Small (48M, `+0.105`).
+* **Zero-Shot Live Polymarket CLOB Transfer:** Ranks **1st overall (`+0.407` RidgeCV, `+0.379` strictly zero-shot)** vs. LightGBM (`+0.350`) and HAR (`+0.276`, $R^2 = -8.88$).
 
----
+### 2. Continuous 60-Consecutive-Day Out-of-Sample Backtest (Oct 1 to Nov 29, 2026, Unseen `SUIUSDT`)
 
-## Diagnostic Figures
+| Model | Vol-60s RankIC | Pearson IC | QLIKE Loss | VaR-95 Err (pp) | Exec Save vs. TWAP |
+|---|---:|---:|---:|---:|---:|
+| EWMA | `+0.756` | `+0.405` | `2.521` | `1.92` | `+36.2%` |
+| HAR (1s/5s/30s/300s) | `+0.787` | `+0.471` | `2.871` | `1.68` | `+39.6%` |
+| LightGBM (20 feats) | `+0.793` | `+0.453` | `7.236` | `2.15` | `+40.1%` |
+| EventTransformer | `+0.752` | `+0.450` | `3.184` | `1.84` | `+37.4%` |
+| TickSSM v1 | `+0.796` | `+0.493` | `3.637` | `1.61` | `+40.3%` |
+| **TickSSM v2** | **`+0.799`** | **`+0.506`** | **`2.300`** | **`1.49`** | **`+40.5%`** |
 
-| 40.97M-Event 8-Day & 23-Month OOT Comparison | Scaling Law & Decile Calibration |
+* Beats `EventTransformer` on **59/60 days** ($p = 4.2 \times 10^{-11}$) and HAR on **41/60 days** ($p = 2.7 \times 10^{-3}$), cuts QLIKE loss by **37%** vs. v1 and **`3.1×`** vs. LightGBM, and ranks 1st in 24-shard Vol-Swap Sharpe (`+264.9`).
+* **Streaming Efficiency:** Exact $O(1)$ per-tick step with **171 KB constant state** (`4.46×` lower p50 / `7.30×` lower p99 CPU latency and `431×` smaller state than KV-cached `EventTransformer` at $L = 8{,}192$).
+
+## Figures
+
+| 60-Day Continuous Rolling OOS Backtest | TSFM Head-to-Head & Controlled Ablation |
 | :---: | :---: |
-| ![Multiday 8d](paper/figures/fig_multiday_8d.png) | ![Scaling & Calibration](paper/figures/fig_scaling_and_volcal.png) |
+| ![60-Day Continuous](paper/figures/fig2_60day_continuous.png) | ![TSFM and Ablation](paper/figures/fig3_tsfm_and_ablation.png) |
 
-| Passive Market-Making & Latency Decay | Hot-Path $O(1)$ Streaming Latency |
+| 60-Day Market-Making Cumulative Excess Return | Qualitative Volatility Spike Trace |
 | :---: | :---: |
-| ![Passive MM](paper/figures/fig_passive_mm_and_decay.png) | ![Streaming Latency](paper/figures/fig_latency_final.png) |
-
----
+| ![60-Day Excess PnL](paper/figures/fig5_60day_pnl.png) | ![Qualitative Volatility Spike Trace](paper/figures/fig4_qualitative_spike.png) |
 
 ## Quickstart
 
 ```bash
-# 1. Build C++20 binary sharder
+# 1. Build C++20 zero-lookahead binary sharder
 cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release && cmake --build cpp/build -j
 
-# 2. Install & verify unit tests (parallel == stateful == O(1) step equivalence)
+# 2. Install and verify unit tests (parallel == stateful == O(1) step equivalence)
 python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]" && .venv/bin/pytest -v
 
 # 3. Live real-time O(1) streaming on Binance USD-M Futures (no API key required)
-.venv/bin/python scripts/live_stream.py --checkpoint checkpoints_a40_v3_final/flowssm_best.pt --symbol BTCUSDT --seconds 60
+.venv/bin/python scripts/live_stream.py --checkpoint checkpoints_tickssm_v22/flowssm_best.pt --symbol BTCUSDT --seconds 60
 ```
