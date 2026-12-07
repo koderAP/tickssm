@@ -248,7 +248,46 @@ def make_fig4_qualitative_spike() -> None:
     print("[saved] fig4_qualitative_spike.{pdf,png}")
 
 
+def make_fig5_60day_pnl() -> None:
+    """MC-JEPA Figure 3-style cumulative excess return over Naive Constant-Spread MM (60 unbroken days)."""
+    a = json.loads((RES_DIR / "tickssm_v22_60day_asmm.json").read_text())
+    dates = [datetime.strptime(dt, "%Y-%m-%d") for dt in a["dates"]]
+    naive = np.asarray(a["summary"]["naive_const"]["cum_ret_pct"], dtype=float)
+
+    order = ["ewma", "har", "lightgbm", "transformer", "tickssm_v1", "tickssm_v22"]
+
+    fig, ax = plt.subplots(figsize=(8.6, 3.15), dpi=300)
+    for m in order:
+        curve = np.asarray(a["summary"][m]["cum_ret_pct"], dtype=float) - naive
+        lw = 2.0 if m == "tickssm_v22" else 1.2
+        ls = "-" if m in ("tickssm_v22", "tickssm_v1", "har") else ("--" if m == "lightgbm" else ":")
+        alpha = 1.0 if m == "tickssm_v22" else 0.88
+        z = 5 if m == "tickssm_v22" else 3
+        ax.plot(dates, curve, label=LABELS[m], color=PALETTE[m], lw=lw, ls=ls, alpha=alpha, zorder=z)
+
+    style_ax(ax)
+    ax.axhline(0.0, color="#555555", lw=0.7, ls="-", zorder=1)
+    ax.set_ylabel("Cumulative excess return (%)")
+    ax.xaxis.set_major_locator(mdates.DayLocator(bymonthday=[1, 15]))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m-%d"))
+    ax.set_ylim(-2.0, 65.0)
+    ax.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.18),
+        ncol=6,
+        frameon=False,
+        columnspacing=1.1,
+        handlelength=1.9,
+    )
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "fig5_60day_pnl.pdf", bbox_inches="tight")
+    fig.savefig(FIG_DIR / "fig5_60day_pnl.png", dpi=240, bbox_inches="tight")
+    plt.close(fig)
+    print("[saved] fig5_60day_pnl.{pdf,png}")
+
+
 if __name__ == "__main__":
     make_fig2_60day()
     make_fig3_tsfm_and_ablation()
     make_fig4_qualitative_spike()
+    make_fig5_60day_pnl()

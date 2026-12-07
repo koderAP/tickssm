@@ -49,7 +49,9 @@
 | :---: | :---: |
 | ![60-Day Continuous](paper/figures/fig2_60day_continuous.png) | ![TSFM and Ablation](paper/figures/fig3_tsfm_and_ablation.png) |
 
-![Qualitative Volatility Spike Trace](paper/figures/fig4_qualitative_spike.png)
+| 60-Day Market-Making Cumulative Excess Return | Qualitative Volatility Spike Trace |
+| :---: | :---: |
+| ![60-Day Excess PnL](paper/figures/fig5_60day_pnl.png) | ![Qualitative Volatility Spike Trace](paper/figures/fig4_qualitative_spike.png) |
 
 ## Quickstart
 
