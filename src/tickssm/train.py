@@ -105,9 +105,14 @@ def main() -> None:
     parser.add_argument("--val-every", type=int, default=500, help="Run validation + checkpoint every N global steps")
     parser.add_argument("--save-every", type=int, default=0, help="Save milestone checkpoint every N steps (0 = off)")
     parser.add_argument("--lr-decay-steps", type=int, default=0, help="Cosine LR decay horizon in steps (0 = epochs * steps_per_epoch)")
-    parser.add_argument("--v2", action="store_true", help="Enable TickSSM v2: 9-dim vol-normalized inputs + ultra-slow decay a_min=1e-4")
-    parser.add_argument("--balanced-shards", action="store_true", help="Use inverse-sqrt shard-balanced sampling for multi-market pretraining")
+    parser.add_argument("--v2", action="store_true", help="Enable TickSSM v2: scale-invariant inputs + ultra-slow decay a_min=1e-4")
+    parser.add_argument("--in-features", type=int, default=0, help="Explicit input feature dim (0 = 9 if --v2 else 6; set 12 for multi-scale rate+vol)")
+    parser.add_argument("--regime-skip", action="store_true", help="Add outer linear regime skip connection around SSM+RMSNorm")
+    parser.add_argument("--vicreg-weight", type=float, default=1.0, help="VICReg loss weight")
+    parser.add_argument("--balanced-shards", action="store_true", help="Use inverse-power shard-balanced sampling for multi-market pretraining")
+    parser.add_argument("--balance-power", type=float, default=0.5, help="Inverse-power exponent for shard balancing (default 0.5)")
     parser.add_argument("--clock-summary-weight", type=float, default=0.0, help="Weight for self-supervised clock-time summary head (10s/60s RV + 5s count)")
+    parser.add_argument("--shock-jepa", action="store_true", help="Enable Shock-Conditioned Market-JEPA factor-loading modulation")
     parser.add_argument("--init-from", type=Path, default=None, help="Optional checkpoint path to warm-start model weights (strict=False)")
     args = parser.parse_args()
 
@@ -125,15 +130,16 @@ def main() -> None:
     shards = discover_shards(args.data_dir)
     print(f"Using device={device} (bf16={args.bf16}) | found {len(shards)} shard(s)", flush=True)
 
-    train_ds = OrderFlowSequenceDataset(shards, seq_len=args.seq_len, stride=args.stride, split="train", use_v2_features=args.v2)
-    val_ds = OrderFlowSequenceDataset(shards, seq_len=args.seq_len, stride=args.stride, split="val", use_v2_features=args.v2)
-    print(f"Windows: train={len(train_ds):,}, val={len(val_ds):,} (v2={args.v2}, balanced={args.balanced_shards})", flush=True)
+    in_feats = args.in_features if args.in_features > 0 else (9 if args.v2 else 6)
+    train_ds = OrderFlowSequenceDataset(shards, seq_len=args.seq_len, stride=args.stride, split="train", use_v2_features=args.v2, in_features=in_feats)
+    val_ds = OrderFlowSequenceDataset(shards, seq_len=args.seq_len, stride=args.stride, split="val", use_v2_features=args.v2, in_features=in_feats)
+    print(f"Windows: train={len(train_ds):,}, val={len(val_ds):,} (v2={args.v2}, in_features={in_feats}, regime_skip={args.regime_skip}, balanced={args.balanced_shards})", flush=True)
 
     pin = device.type == "cuda"
     sampler = None
     if args.balanced_shards:
         from torch.utils.data import WeightedRandomSampler
-        weights = train_ds.sample_weights(power=0.5)
+        weights = train_ds.sample_weights(power=args.balance_power)
         sampler = WeightedRandomSampler(weights, num_samples=len(train_ds), replacement=True)
     train_loader = DataLoader(
         train_ds,
@@ -154,7 +160,6 @@ def main() -> None:
     )
 
     horizons = tuple(h for h in args.jepa_horizons if h < args.seq_len)
-    in_feats = 9 if args.v2 else 6
     if args.arch == "transformer":
         cfg = EventTransformerConfig(
             in_features=in_feats,
@@ -174,6 +179,9 @@ def main() -> None:
             grad_checkpoint=args.grad_checkpoint,
             a_min=1e-4 if args.v2 else 0.005,
             clock_summary_weight=args.clock_summary_weight,
+            shock_jepa=args.shock_jepa,
+            use_regime_skip=args.regime_skip,
+            vicreg_weight=args.vicreg_weight,
         )
         model = FlowSSM(cfg).to(device)
     if args.init_from is not None:

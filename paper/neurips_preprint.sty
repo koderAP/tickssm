@@ -1,0 +1,86 @@
+% Authentic NeurIPS-style Preprint Layout (modeled after clean ML conference preprints)
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{neurips_preprint}[2026/12/07 Clean NeurIPS-style preprint layout]
+
+\RequirePackage[letterpaper,top=1.0in,bottom=1.0in,left=1.5in,right=1.5in,footskip=0.4in]{geometry}
+\RequirePackage{amsmath,amsthm}
+\RequirePackage{newtxtext,newtxmath}
+\RequirePackage{microtype}
+\RequirePackage{booktabs}
+\RequirePackage{multirow}
+\RequirePackage{graphicx}
+\RequirePackage{caption}
+\RequirePackage{titlesec}
+\RequirePackage{natbib}
+\RequirePackage{xcolor}
+\RequirePackage{algorithm}
+\RequirePackage{algpseudocode}
+\RequirePackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+
+% Paragraph & float spacing (airy, publication-grade)
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\setlength{\textfloatsep}{14pt plus 2pt minus 2pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+\setlength{\intextsep}{12pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.90}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.80}
+
+% Section headings (clean NeurIPS proportions)
+\titleformat{\section}{\large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection}{1em}{}
+\titlespacing*{\section}{0pt}{14pt plus 2pt minus 2pt}{6pt}
+\titlespacing*{\subsection}{0pt}{11pt plus 2pt minus 2pt}{4pt}
+\titlespacing*{\subsubsection}{0pt}{8pt plus 1pt minus 1pt}{3pt}
+
+% Captions (clean, understated)
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+
+% Theorem environments
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+
+% Title formatting with NeurIPS top/bottom rules
+\newcommand{\@toptitlebar}{\hrule height 4pt \vskip 0.25in \vskip -\parskip}
+\newcommand{\@bottomtitlebar}{\vskip 0.29in \vskip -\parskip \hrule height 1pt \vskip 0.09in}
+
+\renewcommand{\maketitle}{%
+  \vbox{%
+    \hsize\textwidth
+    \linewidth\hsize
+    \vskip 0.1in
+    \@toptitlebar
+    \centering
+    {\LARGE\bfseries \@title \par}
+    \@bottomtitlebar
+    \vskip 0.15in
+    {\normalsize \@author \par}
+    \vskip 0.25in
+  }%
+}
+
+% Abstract formatting
+\renewenvironment{abstract}{%
+  \vskip 0.05in
+  \centerline{\large\bfseries Abstract}
+  \vspace{0.4ex}
+  \begin{quote}
+  \small
+}{%
+  \end{quote}
+  \vskip 0.1in
+}
+
+% Preprint footer on first page
+\RequirePackage{fancyhdr}
+\fancypagestyle{firstpage}{%
+  \fancyhf{}
+  \renewcommand{\headrulewidth}{0pt}
+  \renewcommand{\footrulewidth}{0pt}
+  \fancyfoot[L]{\footnotesize Preprint.}
+}
+
+\endinput

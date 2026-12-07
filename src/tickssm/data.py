@@ -78,8 +78,10 @@ def build_event_inputs(
     feat: np.ndarray | None = None,
     use_v2_features: bool = False,
     targets: np.ndarray | None = None,
+    in_features: int | None = None,
 ) -> dict[str, torch.Tensor]:
     """Convert a slice of TradeEventRecord (+ optional CausalFeatureRow for v2) into model inputs."""
+    n_in = in_features if in_features is not None else (9 if use_v2_features else 6)
     log_dt = np.asarray(ev["log_dt"], dtype=np.float32)
     side = np.asarray(ev["side"], dtype=np.float32)
     log_size = np.asarray(ev["log_size"], dtype=np.float32)
@@ -95,13 +97,18 @@ def build_event_inputs(
         np.arcsinh(dprice_ticks),
         np.arcsinh(log_ret_bps),
     ]
-    if use_v2_features:
+    if n_in >= 9:
         if feat is None:
-            raise ValueError("use_v2_features=True requires CausalFeatureRow slice `feat`")
+            raise ValueError(f"in_features={n_in} requires CausalFeatureRow slice `feat`")
         vol_30s = np.maximum(np.asarray(feat["vol_30s"], dtype=np.float32), 0.0)
         vol_300s = np.maximum(np.asarray(feat["vol_300s"], dtype=np.float32), 0.0)
         norm_ret = np.arcsinh(log_ret_bps / (vol_300s + 1.0))
         cols.extend([norm_ret, np.log1p(vol_30s), np.log1p(vol_300s)])
+    if n_in >= 12:
+        vol_5s = np.maximum(np.asarray(feat["vol_5s"], dtype=np.float32), 0.0)
+        rate_30s = np.maximum(np.asarray(feat["rate_30s"], dtype=np.float32), 0.0)
+        rate_300s = np.maximum(np.asarray(feat["rate_300s"], dtype=np.float32), 0.0)
+        cols.extend([np.log1p(vol_5s), np.log1p(rate_30s), np.log1p(rate_300s)])
 
     x = np.stack(cols, axis=-1)
     out = {
@@ -139,10 +146,12 @@ class OrderFlowSequenceDataset(Dataset):
         val_frac: float = 0.15,
         embargo_events: int = 2048,
         use_v2_features: bool = False,
+        in_features: int | None = None,
     ) -> None:
         self.shards = [BinaryShard(d) for d in shard_dirs]
         self.seq_len = seq_len
         self.use_v2_features = use_v2_features
+        self.in_features = in_features if in_features is not None else (9 if use_v2_features else 6)
         self.index: list[tuple[int, int]] = []
         self.shard_window_counts: list[int] = [0] * len(self.shards)
 
@@ -181,6 +190,7 @@ class OrderFlowSequenceDataset(Dataset):
         shard_idx, pos = self.index[idx]
         shard = self.shards[shard_idx]
         ev = shard.events[pos : pos + self.seq_len]
-        feat = shard.features[pos : pos + self.seq_len] if self.use_v2_features else None
-        tgt = shard.targets[pos : pos + self.seq_len] if self.use_v2_features else None
-        return build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features, targets=tgt)
+        need_feat = self.in_features > 6
+        feat = shard.features[pos : pos + self.seq_len] if need_feat else None
+        tgt = shard.targets[pos : pos + self.seq_len] if need_feat else None
+        return build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features, targets=tgt, in_features=self.in_features)
