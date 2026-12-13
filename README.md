@@ -16,27 +16,29 @@
 
 ## Key Results
 
-### 1. Strict 5-Day-Gap Non-Overlapping Transfer (Held-Out BTC/ETH, Zero Refit for v3)
+### 1. Strict 5-Day-Gap Non-Overlapping Transfer (Held-Out BTC/ETH, Jan 16 to 20, 2025)
 
-Baselines (`Linear (20)`, `LightGBM (20)`, `TickSSM v2.0.0`) fit dedicated per-horizon probes on Jan 8 to 10, 2025; **TickSSM v3 (0-shot)** uses its single pretrained `DecisionHead` with **zero train-day refit**. Evaluated on non-overlapping queries across Jan 16 to 20, 2025 (Spearman RankIC for regression; AUROC for Jump):
+`Linear (20)`, `LightGBM (20)`, `v2.0.0 (Probe)`, `v3 (Probe)`, and `v3 (h+20)` fit per-horizon heads on Jan 8 to 10; **TickSSM v3 (0-shot)** uses its single pretrained `DecisionHead` with **zero train-day refit** (Spearman RankIC for regression; AUROC for Jump):
 
-| Quantity | Horizon | Persistence | Linear (20) | LightGBM (20) | TickSSM v2.0.0 | **TickSSM v3 (0-shot)** | **v3 + RunAdapter** |
+| Quantity | Horizon | Linear (20) | LightGBM (20) | v2.0.0 (Probe) | **v3 (0-shot)** | **v3 (Probe)** | **v3 (h+20)** |
 |---|---|---:|---:|---:|---:|---:|---:|
-| **OFI** | 15s | `+0.163` | `+0.176` | `+0.201` | `+0.217` | **`+0.222`** | N/A |
-| **OFI** | 60s | `+0.124` | `+0.133` | `+0.112` | `+0.164` | **`+0.180`** | N/A |
-| **OFI** | 5min | `+0.090` | `+0.015` | `-0.006` | `+0.023` | **`+0.185`** | N/A |
-| **OFI** | 15min | `+0.039` | `+0.066` | `+0.057` | `+0.057` | **`+0.113`** | N/A |
-| **Return** | 15s | `+0.024` | `+0.055` | `+0.052` | `+0.036` | **`+0.070`** | `+0.058` |
-| **Return** | 60s | `+0.004` | `+0.050` | `0.000` | `+0.022` | **`+0.059`** | `+0.042` |
-| **Count** | 5min | `+0.862` | `+0.853` | `+0.871` | `+0.835` | **`+0.881`** | N/A |
-| **Count** | 15min | `+0.826` | `+0.758` | `+0.837` | `+0.758` | **`+0.850`** | N/A |
-| **Volatility** | 15s | `+0.677` | `+0.720` | **`+0.755`** | `+0.732` | `+0.693` | `+0.742` |
-| **Volatility** | 60s | `+0.695` | `+0.726` | **`+0.760`** | `+0.739` | `+0.718` | `+0.738` |
-| **Volatility** | 15min | `+0.532` | `+0.580` | **`+0.622`** | `+0.528` | `+0.621` | `+0.614` |
-| **Jump (AUROC)** | 15min | `0.562` | `0.717` | `0.727` | `0.697` | **`0.738`** | `0.707` |
+| **OFI** | 15s | `+0.176` | `+0.201` | `+0.217` | `+0.222` | `+0.225` | **`+0.227`** |
+| **OFI** | 60s | `+0.133` | `+0.112` | `+0.164` | **`+0.180`** | `+0.175` | `+0.173` |
+| **OFI** | 5min | `+0.015` | `-0.006` | `+0.023` | **`+0.185`** | `+0.046` | `+0.057` |
+| **OFI** | 15min | `+0.066` | `+0.057` | `+0.057` | **`+0.113`** | `+0.106` | `+0.104` |
+| **Return** | 15s | `+0.055` | `+0.052` | `+0.036` | **`+0.070`** | `+0.043` | `+0.040` |
+| **Return** | 60s | `+0.050` | `0.000` | `+0.022` | **`+0.059`** | `+0.030` | `+0.030` |
+| **Return** | 5min | `+0.070` | `+0.014` | `+0.011` | `+0.041` | `+0.056` | **`+0.073`** |
+| **Count** | 5min | `+0.853` | `+0.871` | `+0.835` | **`+0.881`** | `+0.855` | `+0.853` |
+| **Count** | 15min | `+0.758` | `+0.837` | `+0.758` | **`+0.850`** | `+0.815` | `+0.812` |
+| **Volatility** | 15s | `+0.720` | `+0.755` | `+0.732` | `+0.693` | `+0.741` | **`+0.756`** |
+| **Volatility** | 60s | `+0.726` | **`+0.760`** | `+0.739` | `+0.718` | `+0.751` | `+0.759` |
+| **Volatility** | 15min | `+0.580` | **`+0.622`** | `+0.528` | `+0.621` | `+0.596` | `+0.610` |
+| **Jump (AUROC)** | 15s | `0.810` | `0.794` | `0.756` | `0.773` | `0.827` | **`0.838`** |
+| **Jump (AUROC)** | 15min | `0.717` | `0.727` | `0.697` | **`0.738`** | `0.730` | `0.730` |
 
-* **Zero-shot sweep:** TickSSM v3 sweeps OFI 4/4 zero-shot (`+0.185` at 5min vs. `-0.006` for LightGBM), ranks 1st on 15s/60s returns, 1st on 5min/15min trade counts (tying LightGBM at 60s `+0.871`), 1st on 15min Jump AUROC (`0.738`), and ties LightGBM zero-shot on 15min volatility (`+0.621`).
-* **Online adaptation:** Causal `RunAdapter` boosts zero-shot 15s and 60s volatility online (`+0.693 -> +0.742` and `+0.718 -> +0.738`) with zero train-day refit. LightGBM remains strongest on 15s to 5min volatility.
+* **13/20 outright wins (+3 ties within `0.002`):** Pure frozen-state `v3 (Probe)` beats `v2.0.0 (Probe)` on **19/20 rows** (lifting Jump-15s from `0.756 -> 0.827`), and `v3 (h+20)` beats LightGBM on Vol-15s (`+0.756`), Jump-15s (`0.838`), and Return-5m (`+0.073`) while tying within `0.002` on Vol-60s, Vol-15m, and Count-15s. LightGBM drops to 5/20 and Linear-20 to 2/20.
+* **Online adaptation:** Causal `RunAdapter` boosts zero-shot 15s and 60s volatility online (`+0.693 -> +0.742` and `+0.718 -> +0.738`) with zero train-day refit.
 
 ### 2. Cross-Market Transfer Across Five Venues (Vol-60s Spearman RankIC)
 

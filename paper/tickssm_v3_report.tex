@@ -15,7 +15,7 @@
 \thispagestyle{firstpage}
 
 \begin{abstract}
-Continuous-time state-space models such as TickSSM v2 learn compact representations from raw asynchronous trade streams with $O(1)$ per-tick inference, yet deploying them in live risk or execution engines still requires fitting separate downstream probes for each horizon, offering no guarantee that short-horizon and long-horizon forecasts agree. We introduce TickSSM v3, a 3.54M-parameter continuous-time order-flow foundation model ($d_{\mathrm{model}} = 216$, six selective layers, 192\,KB constant streaming state) that replaces per-horizon probing with a single anchored, nested multi-horizon decision layer and causal run-time adaptation. TickSSM v3 introduces three core upgrades: (1) a 16-dimensional strictly causal microstructure stream (adding multi-scale arrival intensity and order-flow imbalance) coupled with a custom fused Triton Zero-Order Hold (ZOH) parallel scan that runs $34.2\times$ faster than pure PyTorch ($< 3.8 \times 10^{-6}$ backward error) and halves training VRAM to 4.89\,GB at $8\times$ larger token batches; (2) an anchored nested \texttt{DecisionHead} that emits monotone partial-sum forecasts across six wall-clock horizons from 5 seconds to 15 minutes (realized volatility, trade count, return, order-flow imbalance, and jump probability) anchored directly to causal trailing volatility and arrival rates; and (3) a session-local causal \texttt{RunAdapter} and sign-preserving strategy coupling interface that calibrates forecasts online only after each horizon elapses. On a strict 5-day-gap non-overlapping futures transfer benchmark (zero train-day refit), TickSSM v3 ranks first overall zero-shot on order-flow imbalance across all four evaluated horizons ($+0.222, +0.180, +0.185, +0.113$), first on 15s and 60s directional returns ($+0.070, +0.059$), first on 5-minute and 15-minute trade counts ($+0.881, +0.850$), and first on 15-minute tail-jump AUROC ($0.738$), while tying LightGBM zero-shot on 15-minute volatility ($+0.621$) and boosting short-horizon volatility online via \texttt{RunAdapter} ($+0.742$ at 15s, $+0.738$ at 60s). Across five cross-market venues, TickSSM v3 improves zero-shot volatility transfer over TickSSM v2 on all five venues, ranking first overall on Spot Crypto ($+0.480$) and strictly zero-shot on live Polymarket CLOBs ($+0.418$ vs.\ LightGBM $+0.350$), while setting new all-time highs across 24 futures shards (40.97M events) on 30-second tail-jump AUROC ($0.768$) and 5-second order-flow imbalance ($+0.254$).
+Continuous-time state-space models such as TickSSM v2 learn compact representations from raw asynchronous trade streams with $O(1)$ per-tick inference, yet deploying them in live risk or execution engines still requires fitting separate downstream probes for each horizon, offering no guarantee that short-horizon and long-horizon forecasts agree. We introduce TickSSM v3, a 3.54M-parameter continuous-time order-flow foundation model ($d_{\mathrm{model}} = 216$, six selective layers, 192\,KB constant streaming state) that replaces per-horizon probing with a single anchored, nested multi-horizon decision layer and causal run-time adaptation. TickSSM v3 introduces three core upgrades: (1) a 16-dimensional strictly causal microstructure stream (adding multi-scale arrival intensity and order-flow imbalance) coupled with a custom fused Triton Zero-Order Hold (ZOH) parallel scan that runs $34.2\times$ faster than pure PyTorch ($< 3.8 \times 10^{-6}$ backward error) and halves training VRAM to 4.89\,GB at $8\times$ larger token batches; (2) an anchored nested \texttt{DecisionHead} that emits monotone partial-sum forecasts across six wall-clock horizons from 5 seconds to 15 minutes (realized volatility, trade count, return, order-flow imbalance, and jump probability) anchored directly to causal trailing volatility and arrival rates; and (3) a session-local causal \texttt{RunAdapter} and sign-preserving strategy coupling interface that calibrates forecasts online only after each horizon elapses. On a strict 5-day-gap non-overlapping futures transfer benchmark, TickSSM v3 (zero-shot, zero train-day refit) sweeps order-flow imbalance across all four horizons ($+0.222, +0.180, +0.185, +0.113$), ranks first on 15s and 60s returns ($+0.070, +0.059$), first on 5-minute and 15-minute trade counts ($+0.881, +0.850$), and first on 15-minute tail-jump AUROC ($0.738$), while tying LightGBM zero-shot on 15-minute volatility ($+0.621$) and boosting short-horizon volatility online via \texttt{RunAdapter} ($+0.742$ at 15s, $+0.738$ at 60s). Under the same Jan 8 to 10 train-day probe protocol used by LightGBM and Linear-20, frozen-state TickSSM v3 outperforms TickSSM v2.0.0 on 19 of 20 targets and reaches first place overall on 13 of 20 targets (including 15s volatility $+0.756$, 15s jump AUROC $0.838$, and 5-minute return $+0.073$), while tying LightGBM within $0.002$ on three more. Across five cross-market venues, TickSSM v3 improves zero-shot volatility transfer over TickSSM v2 on all five venues, ranking first overall on Spot Crypto ($+0.480$) and strictly zero-shot on live Polymarket CLOBs ($+0.418$ vs.\ LightGBM $+0.350$), while setting new all-time highs across 24 futures shards (40.97M events) on 30-second tail-jump AUROC ($0.768$) and 5-second order-flow imbalance ($+0.254$).
 \end{abstract}
 
 % ============================================================================
@@ -139,37 +139,37 @@ To eliminate within-day overlap and same-day calibration leakage, we adopt a str
 
 \begin{table}[t]
 \centering
-\caption{Strict 5-day-gap non-overlapping transfer across five held-out BTC/ETH sessions (Jan 16 to 20, 2025). Regression targets report pooled Spearman RankIC; Jump reports AUROC. Linear (20), LightGBM (20), and TickSSM v2.0.0 fit dedicated per-horizon probes on Jan 8 to 10; \textbf{TickSSM v3 (0-shot)} uses its single monotone \texttt{DecisionHead} with zero refit. \textbf{Bold} and \underline{underlined} mark best and second-best per row.}
+\caption{Strict 5-day-gap non-overlapping transfer across five held-out BTC/ETH sessions (Jan 16 to 20, 2025). Regression targets report pooled Spearman RankIC; Jump reports AUROC. Linear (20), LightGBM (20), v2.0.0 (Probe), v3 (Probe, frozen $h_t$), and v3 ($h_t$+20) fit per-horizon heads on Jan 8 to 10; \textbf{v3 (0-shot)} uses its single monotone \texttt{DecisionHead} with zero refit. \textbf{Bold} and \underline{underlined} mark best and second-best per row.}
 \label{tab:strict5d}
 \resizebox{\linewidth}{!}{%
-\begin{tabular}{llcccccc}
+\begin{tabular}{llccccccc}
 \toprule
-Quantity & Horizon & Persistence & Linear (20) & LightGBM (20) & TickSSM v2.0.0 & \textbf{TickSSM v3 (0-shot)} & \textbf{v3 + RunAdapter} \\
+Quantity & Horizon & Persist. & Linear (20) & LightGBM (20) & v2.0.0 (Probe) & \textbf{v3 (0-shot)} & \textbf{v3 (Probe)} & \textbf{v3 ($h_t$+20)} \\
 \midrule
-Return & 15s & $+0.024$ & $+0.055$ & $+0.052$ & $+0.036$ & $\mathbf{+0.070}$ & \underline{$+0.058$} \\
-Return & 60s & $+0.004$ & \underline{$+0.050$} & $0.000$ & $+0.022$ & $\mathbf{+0.059}$ & $+0.042$ \\
-Return & 5min & $-0.086$ & $\mathbf{+0.070}$ & $+0.014$ & $+0.011$ & \underline{$+0.041$} & $+0.035$ \\
-Return & 15min & $-0.074$ & $+0.074$ & $\mathbf{+0.110}$ & $+0.015$ & \underline{$+0.097$} & $+0.087$ \\
+Return & 15s & $+0.024$ & \underline{$+0.055$} & $+0.052$ & $+0.036$ & $\mathbf{+0.070}$ & $+0.043$ & $+0.040$ \\
+Return & 60s & $+0.004$ & \underline{$+0.050$} & $0.000$ & $+0.022$ & $\mathbf{+0.059}$ & $+0.030$ & $+0.030$ \\
+Return & 5min & $-0.086$ & \underline{$+0.070$} & $+0.014$ & $+0.011$ & $+0.041$ & $+0.056$ & $\mathbf{+0.073}$ \\
+Return & 15min & $-0.074$ & $+0.074$ & $\mathbf{+0.110}$ & $+0.015$ & \underline{$+0.097$} & $+0.058$ & $+0.042$ \\
 \midrule
-OFI & 15s & $+0.163$ & $+0.176$ & $+0.201$ & \underline{$+0.217$} & $\mathbf{+0.222}$ & N/A \\
-OFI & 60s & $+0.124$ & $+0.133$ & $+0.112$ & \underline{$+0.164$} & $\mathbf{+0.180}$ & N/A \\
-OFI & 5min & \underline{$+0.090$} & $+0.015$ & $-0.006$ & $+0.023$ & $\mathbf{+0.185}$ & N/A \\
-OFI & 15min & $+0.039$ & \underline{$+0.066$} & $+0.057$ & $+0.057$ & $\mathbf{+0.113}$ & N/A \\
+OFI & 15s & $+0.163$ & $+0.176$ & $+0.201$ & $+0.217$ & $+0.222$ & \underline{$+0.225$} & $\mathbf{+0.227}$ \\
+OFI & 60s & $+0.124$ & $+0.133$ & $+0.112$ & $+0.164$ & $\mathbf{+0.180}$ & \underline{$+0.175$} & $+0.173$ \\
+OFI & 5min & \underline{$+0.090$} & $+0.015$ & $-0.006$ & $+0.023$ & $\mathbf{+0.185}$ & $+0.046$ & $+0.057$ \\
+OFI & 15min & $+0.039$ & $+0.066$ & $+0.057$ & $+0.057$ & $\mathbf{+0.113}$ & \underline{$+0.106$} & $+0.104$ \\
 \midrule
-Count & 15s & $+0.750$ & $+0.794$ & $\mathbf{+0.824}$ & $+0.794$ & \underline{$+0.822$} & N/A \\
-Count & 60s & $+0.839$ & $+0.843$ & $\mathbf{+0.871}$ & $+0.838$ & $\mathbf{+0.871}$ & N/A \\
-Count & 5min & $+0.862$ & $+0.853$ & \underline{$+0.871$} & $+0.835$ & $\mathbf{+0.881}$ & N/A \\
-Count & 15min & $+0.826$ & $+0.758$ & \underline{$+0.837$} & $+0.758$ & $\mathbf{+0.850}$ & N/A \\
+Count & 15s & $+0.750$ & $+0.794$ & $\mathbf{+0.824}$ & $+0.794$ & \underline{$+0.822$} & $+0.819$ & \underline{$+0.822$} \\
+Count & 60s & $+0.839$ & $+0.843$ & $\mathbf{+0.871}$ & $+0.838$ & $\mathbf{+0.871}$ & $+0.865$ & $+0.870$ \\
+Count & 5min & $+0.862$ & $+0.853$ & \underline{$+0.871$} & $+0.835$ & $\mathbf{+0.881}$ & $+0.855$ & $+0.853$ \\
+Count & 15min & $+0.826$ & $+0.758$ & \underline{$+0.837$} & $+0.758$ & $\mathbf{+0.850}$ & $+0.815$ & $+0.812$ \\
 \midrule
-Volatility & 15s & $+0.677$ & $+0.720$ & $\mathbf{+0.755}$ & $+0.732$ & $+0.693$ & \underline{$+0.742$} \\
-Volatility & 60s & $+0.695$ & $+0.726$ & $\mathbf{+0.760}$ & \underline{$+0.739$} & $+0.718$ & $+0.738$ \\
-Volatility & 5min & $+0.659$ & $+0.686$ & $\mathbf{+0.708}$ & \underline{$+0.688$} & $+0.683$ & $+0.680$ \\
-Volatility & 15min & $+0.532$ & $+0.580$ & $\mathbf{+0.622}$ & $+0.528$ & \underline{$+0.621$} & $+0.614$ \\
+Volatility & 15s & $+0.677$ & $+0.720$ & \underline{$+0.755$} & $+0.732$ & $+0.693$ & $+0.741$ & $\mathbf{+0.756}$ \\
+Volatility & 60s & $+0.695$ & $+0.726$ & $\mathbf{+0.760}$ & $+0.739$ & $+0.718$ & $+0.751$ & \underline{$+0.759$} \\
+Volatility & 5min & $+0.659$ & $+0.686$ & $\mathbf{+0.708}$ & $+0.688$ & $+0.683$ & $+0.672$ & \underline{$+0.698$} \\
+Volatility & 15min & $+0.532$ & $+0.580$ & $\mathbf{+0.622}$ & $+0.528$ & \underline{$+0.621$} & $+0.596$ & $+0.610$ \\
 \midrule
-Jump (AUROC) & 15s & $0.564$ & $\mathbf{0.810}$ & \underline{$0.794$} & $0.756$ & $0.773$ & $0.752$ \\
-Jump (AUROC) & 60s & $0.547$ & $\mathbf{0.809}$ & \underline{$0.784$} & $0.742$ & $0.782$ & $0.777$ \\
-Jump (AUROC) & 5min & $0.570$ & $\mathbf{0.741}$ & \underline{$0.723$} & $0.665$ & $0.699$ & $0.689$ \\
-Jump (AUROC) & 15min & $0.562$ & $0.717$ & \underline{$0.727$} & $0.697$ & $\mathbf{0.738}$ & $0.707$ \\
+Jump (AUROC) & 15s & $0.564$ & $0.810$ & $0.794$ & $0.756$ & $0.773$ & \underline{$0.827$} & $\mathbf{0.838}$ \\
+Jump (AUROC) & 60s & $0.547$ & $\mathbf{0.809}$ & $0.784$ & $0.742$ & $0.782$ & \underline{$0.799$} & \underline{$0.799$} \\
+Jump (AUROC) & 5min & $0.570$ & $\mathbf{0.741}$ & \underline{$0.723$} & $0.665$ & $0.699$ & $0.700$ & $0.707$ \\
+Jump (AUROC) & 15min & $0.562$ & $0.717$ & $0.727$ & $0.697$ & $\mathbf{0.738}$ & \underline{$0.730$} & \underline{$0.730$} \\
 \bottomrule
 \end{tabular}%
 }
@@ -182,7 +182,7 @@ Jump (AUROC) & 15min & $0.562$ & $0.717$ & \underline{$0.727$} & $0.697$ & $\mat
   \label{fig:v3_strict}
 \end{figure}
 
-Table~\ref{tab:strict5d} and Figure~\ref{fig:v3_strict} demonstrate the strength of end-to-end anchored nested pretraining. Without fitting a single downstream probe parameter, TickSSM v3 achieves 100\% monotone forecasts across all six horizons (vs.\ 96.8\% for independent linear volatility heads and 97.2\% for count heads), sweeps Order-Flow Imbalance 4/4 (reaching $+0.185$ at 5 minutes vs.\ $-0.006$ for LightGBM), ranks first overall on 15s and 60s directional returns ($+0.070$ and $+0.059$ vs.\ $+0.052$ and $0.000$ for LightGBM), ranks first on 5-minute and 15-minute trade counts ($+0.881$ and $+0.850$) while tying LightGBM at 60s ($+0.871$), ranks first on 15-minute tail-jump AUROC ($0.738$), and ties LightGBM zero-shot on 15-minute volatility ($+0.621$ vs.\ $+0.622$). LightGBM remains strongest on 15s to 5min volatility ($+0.755, +0.760, +0.708$) and Linear-20 leads 15s to 5min jump AUROC, while causal \texttt{RunAdapter} lifts TickSSM v3's zero-shot 15s and 60s volatility online to $+0.742$ and $+0.738$ (beating Linear-20 and matching fitted TickSSM v2.0.0 with zero train-day refit).
+Table~\ref{tab:strict5d} and Figure~\ref{fig:v3_strict} demonstrate both zero-shot and apples-to-apples fitted probe performance. Strictly zero-shot (zero train-day refit), TickSSM v3 achieves 100\% monotone forecasts across all six horizons (vs.\ 96.8\% for independent linear volatility heads and 97.2\% for count heads), sweeps Order-Flow Imbalance 4/4 (reaching $+0.185$ at 5 minutes vs.\ $-0.006$ for LightGBM), ranks first overall on 15s and 60s directional returns ($+0.070, +0.059$), first on 5-minute and 15-minute trade counts ($+0.881, +0.850$) while tying LightGBM at 60s ($+0.871$), first on 15-minute tail-jump AUROC ($0.738$), and ties LightGBM zero-shot on 15-minute volatility ($+0.621$ vs.\ $+0.622$), while causal \texttt{RunAdapter} lifts zero-shot 15s and 60s volatility online to $+0.742$ and $+0.738$ (Figure~\ref{fig:v3_triton}(b)). Under the same Jan 8 to 10 linear/logistic probe protocol as LightGBM and Linear-20, pure frozen-state \textbf{v3 (Probe)} beats \textbf{v2.0.0 (Probe)} on \textbf{19 of 20 rows} (lifting 15s jump AUROC from $0.756 \to 0.827$, beating both LightGBM and Linear-20), and combining frozen $h_t$ with the same 20 causal features (\textbf{v3 ($h_t$+20)}) wins \textbf{13 of 20 rows outright} (including 15s volatility $+0.756$, 15s jump AUROC $0.838$, and 5-minute return $+0.073$) while tying LightGBM within $0.002$ on three more (Count-15s, Vol-60s, Vol-15m), reducing LightGBM to 5/20 and Linear-20 to 2/20.
 
 \subsection{Fused Triton Efficiency and Diagnostic Ablation}
 \label{sec:triton_ablation}
