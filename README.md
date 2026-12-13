@@ -70,6 +70,22 @@ Using `couple_position(..., mode="gate")` (sign-preserving risk/disagreement vet
 
 * **4/4 Gross PnL Sweep (0-shot):** TickSSM 3 lifts 60s OFI gross PnL **`3.19×`** over Raw (`+300 bps` above LightGBM), cuts 300s adverse-regime gross losses by **70.6% to 87.3%**, and outperforms LightGBM by **`+755` to `+1,353 bps` net** after 0.5 bps half-spread.
 
+### 4. 60-Consecutive-Day Continuous OOS Backtest (Unseen `SUIUSDT`, Oct 1 to Nov 29, 2026)
+
+All baselines refit daily on day `d-1`; **TickSSM 3 (0-shot)** runs across all 60 consecutive days with **zero day-ahead refitting**:
+
+| Model | Vol-60s RankIC | QLIKE Loss | VaR-95 Err (pp) | Exec Save vs. TWAP | AS-MM 60d% | Sharpe | Edge (bps) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| EWMA | `+0.760` | `2.293` | `2.09` | `+39.3%` | `+216.12%` | `+47.20` | `+1.867` |
+| HAR (1s/5s/30s/300s) | `+0.791` | `2.113` | `1.77` | `+39.8%` | `+244.15%` | `+50.71` | `+1.511` |
+| LightGBM (20 feats) | `+0.796` | `7.236` | `3.34` | `+40.9%` | `+251.11%` | `+51.54` | `+1.503` |
+| EventTransformer | `+0.750` | `3.562` | `2.08` | `+38.7%` | **`+254.80%`** | **`+51.98`** | `+1.515` |
+| TickSSM v2.0.0 | `+0.799` | `2.300` | `2.06` | `+40.5%` | `+251.59%` | `+51.60` | `+1.506` |
+| **TickSSM 3 (Probe)** | `+0.802` | `4.051` | `2.23` | `+40.6%` | `+252.78%` | `+51.74` | `+1.506` |
+| **TickSSM 3 (0-shot)** | **`+0.816`** | **`1.412`** | **`1.51`** | **`+41.0%`** | `+250.94%` | `+51.52` | **`+1.518`** |
+
+* **Zero-Shot 60-Day Sweep:** TickSSM 3 (0-shot) beats EventTransformer on **60/60 days** ($p = 1.6 \times 10^{-11}$), TickSSM v2.0.0 on **50/60 days** ($p = 2.1 \times 10^{-8}$), HAR on **48/60 days** ($p = 3.4 \times 10^{-9}$), and LightGBM on **41/60 days** ($p = 1.8 \times 10^{-4}$), cutting QLIKE loss **`5.12×`** vs. LightGBM and **`38.6%`** vs. v2.0.0.
+
 ## Figures
 
 | Strict 5-Day-Gap Zero-Shot Transfer | Cross-Market Transfer & 24-Shard Progression |
@@ -79,6 +95,10 @@ Using `couple_position(..., mode="gate")` (sign-preserving risk/disagreement vet
 | Fused Triton Scan & Causal RunAdapter | Real-Market Strategy-Coupling PnL |
 | :---: | :---: |
 | ![Triton and RunAdapter](paper/figures/fig_v3_triton_and_adapter.png) | ![Real-Market Strategy-Coupling PnL](paper/figures/fig_v3_pnl.png) |
+
+| 60-Consecutive-Day Unseen SUIUSDT Backtest |
+| :---: |
+| ![60-Day Unseen SUIUSDT](paper/figures/fig_v3_60day.png) |
 
 ## Quickstart
 
