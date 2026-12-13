@@ -85,6 +85,7 @@ All baselines refit daily on day `d-1`; **TickSSM 3 (0-shot)** runs across all 6
 | **TickSSM 3 (0-shot)** | **`+0.816`** | **`1.412`** | **`1.51`** | **`+41.0%`** | `+250.94%` | `+51.52` | **`+1.518`** |
 
 * **Zero-Shot 60-Day Sweep:** TickSSM 3 (0-shot) beats EventTransformer on **60/60 days** ($p = 1.6 \times 10^{-11}$), TickSSM v2.0.0 on **50/60 days** ($p = 2.1 \times 10^{-8}$), HAR on **48/60 days** ($p = 3.4 \times 10^{-9}$), and LightGBM on **41/60 days** ($p = 1.8 \times 10^{-4}$), cutting QLIKE loss **`5.12×`** vs. LightGBM and **`38.6%`** vs. v2.0.0.
+* **60-Day 4-Asset Volatility-Managed Portfolio PnL (`SUI/SOL/XRP/DOGE`, 244 shards, net of 2.0 bps fee):** **TickSSM 3 (0-shot)** ranks **#1 overall** in 60-day cumulative net return (`-64.06%`, beating TickSSM v2.0.0 by `+5.86 pp`, HAR by `+5.47 pp`, EventTransformer by `+5.02 pp`, LightGBM by `+4.37 pp`, and EWMA by `+1.01 pp`) and IR (`-8.43`), while **TickSSM 3 (Probe)** ranks **#1 in Sharpe** (`-7.30`).
 
 ## Figures
 
