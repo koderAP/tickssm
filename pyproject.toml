@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tickssm"
-version = "0.1.0"
-description = "Continuous-Time Selective SSM + Marked Temporal Point Process Foundation Model for Order Flow"
+version = "3.0.0"
+description = "TickSSM v3: 3.5M continuous-time SSM with nested multi-horizon forecasts and causal run-time adaptation"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",

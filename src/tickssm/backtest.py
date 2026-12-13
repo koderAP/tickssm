@@ -10,7 +10,7 @@ Implements realistic HFT diagnostics:
   - Explicit execution latency simulation (0ms, 5ms, 50ms, 250ms, 1000ms)
   - Non-overlapping 1-minute bucket Annualized Sharpe, Sortino, Max Drawdown, Calmar
   - Edge per trade (breakeven fee in bps), Turnover, Hit Rate, Profit Factor
-  - Signal markout / alpha decay curve (+1s, +5s, +10s, +30s, +60s)
+  - Signal markout / alpha decay curve (+1s, +5s, +10s, +30s, +60s, +300s, +900s)
   - Block-bootstrap p-value for Sharpe > 0
 """
 
@@ -227,11 +227,14 @@ def simulate_hft_strategy(
     )
 
 
+MARKOUT_HORIZONS_SEC: tuple[float, ...] = (1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 900.0)
+
+
 def compute_markout_curve(
     timestamps_us: np.ndarray,
     prices: np.ndarray,
     signal: np.ndarray,
-    horizons_sec: tuple[float, ...] = (1.0, 5.0, 10.0, 30.0, 60.0),
+    horizons_sec: tuple[float, ...] = MARKOUT_HORIZONS_SEC,
 ) -> dict[str, dict[str, float]]:
     """Compute directional alpha markout (bps) and IC across future horizons."""
     n = len(prices)
@@ -381,10 +384,12 @@ def run_backtest_suite(
         "FlowSSM+Ridge": compute_markout_curve(ts_te, px_te, sig_ssm_ema_te),
         "LGB+FlowSSM": compute_markout_curve(ts_te, px_te, sig_stk_te),
     }
-    print(f"{'Model':<16s} | {'1s':>12s} | {'5s':>12s} | {'10s':>12s} | {'30s':>12s} | {'60s':>12s}")
-    print("-" * 88)
+    horizon_keys = [f"{int(h)}s" for h in MARKOUT_HORIZONS_SEC]
+    header = f"{'Model':<16s} | " + " | ".join(f"{key:>12s}" for key in horizon_keys)
+    print(header)
+    print("-" * len(header))
     for name, mk in markouts.items():
-        cols = [f"{mk[h]['top_decile_markout_bps']:+5.2f}({mk[h]['ic']:+.2f})" for h in ("1s", "5s", "10s", "30s", "60s")]
+        cols = [f"{mk[h]['top_decile_markout_bps']:+5.2f}({mk[h]['ic']:+.2f})" for h in horizon_keys]
         print(f"{name:<16s} | " + " | ".join(f"{c:>12s}" for c in cols))
 
     if out_json is not None:

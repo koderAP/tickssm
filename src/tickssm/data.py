@@ -9,6 +9,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from tickssm.decision import clock_decision_targets
+
 # Must match cpp/include/event_format.hpp exactly
 TRADE_EVENT_DTYPE = np.dtype(
     [
@@ -109,6 +111,12 @@ def build_event_inputs(
         rate_30s = np.maximum(np.asarray(feat["rate_30s"], dtype=np.float32), 0.0)
         rate_300s = np.maximum(np.asarray(feat["rate_300s"], dtype=np.float32), 0.0)
         cols.extend([np.log1p(vol_5s), np.log1p(rate_30s), np.log1p(rate_300s)])
+    if n_in >= 16:
+        rate_5s = np.maximum(np.asarray(feat["rate_5s"], dtype=np.float32), 0.0)
+        ofi_5s = np.clip(np.asarray(feat["ofi_5s"], dtype=np.float32), -1.0, 1.0)
+        ofi_30s = np.clip(np.asarray(feat["ofi_30s"], dtype=np.float32), -1.0, 1.0)
+        ofi_300s = np.clip(np.asarray(feat["ofi_300s"], dtype=np.float32), -1.0, 1.0)
+        cols.extend([np.log1p(rate_5s), ofi_5s, ofi_30s, ofi_300s])
 
     x = np.stack(cols, axis=-1)
     out = {
@@ -121,6 +129,9 @@ def build_event_inputs(
         "dprice_ticks": torch.from_numpy(dprice_ticks.copy()),
         "log_ret_bps": torch.from_numpy(log_ret_bps.copy()),
     }
+    if feat is not None:
+        out["vol_300s"] = torch.from_numpy(np.maximum(np.asarray(feat["vol_300s"], dtype=np.float32), 0.0).copy())
+        out["rate_300s"] = torch.from_numpy(np.maximum(np.asarray(feat["rate_300s"], dtype=np.float32), 0.0).copy())
     if targets is not None:
         rv10 = np.maximum(np.asarray(targets["fut_rv_10s_bps"], dtype=np.float32), 0.0)
         rv60 = np.maximum(np.asarray(targets["fut_rv_60s_bps"], dtype=np.float32), 0.0)
@@ -147,12 +158,14 @@ class OrderFlowSequenceDataset(Dataset):
         embargo_events: int = 2048,
         use_v2_features: bool = False,
         in_features: int | None = None,
+        decision_horizons: tuple[float, ...] = (),
     ) -> None:
         self.shards = [BinaryShard(d) for d in shard_dirs]
         self.seq_len = seq_len
         self.use_v2_features = use_v2_features
         self.in_features = in_features if in_features is not None else (9 if use_v2_features else 6)
-        self.index: list[tuple[int, int]] = []
+        self.decision_horizons = tuple(float(h) for h in decision_horizons)
+        self.index: list[tuple[int, int, int]] = []
         self.shard_window_counts: list[int] = [0] * len(self.shards)
 
         for shard_idx, shard in enumerate(self.shards):
@@ -175,22 +188,42 @@ class OrderFlowSequenceDataset(Dataset):
                 raise ValueError(f"Unknown split: {split}")
 
             for pos in range(start, max(start, end - seq_len), stride):
-                self.index.append((shard_idx, pos))
+                self.index.append((shard_idx, pos, end))
                 self.shard_window_counts[shard_idx] += 1
 
     def sample_weights(self, power: float = 0.5) -> torch.DoubleTensor:
         """Inverse-sqrt shard-size weights so smaller markets (equities/Gold/FX) get balanced gradient share."""
-        weights = [1.0 / (max(self.shard_window_counts[s_idx], 1) ** power) for s_idx, _ in self.index]
+        weights = [1.0 / (max(self.shard_window_counts[item[0]], 1) ** power) for item in self.index]
         return torch.tensor(weights, dtype=torch.double)
 
     def __len__(self) -> int:
         return len(self.index)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        shard_idx, pos = self.index[idx]
+        shard_idx, pos, label_end = self.index[idx]
         shard = self.shards[shard_idx]
         ev = shard.events[pos : pos + self.seq_len]
         need_feat = self.in_features > 6
         feat = shard.features[pos : pos + self.seq_len] if need_feat else None
         tgt = shard.targets[pos : pos + self.seq_len] if need_feat else None
-        return build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features, targets=tgt, in_features=self.in_features)
+        out = build_event_inputs(ev, feat=feat, use_v2_features=self.use_v2_features, targets=tgt, in_features=self.in_features)
+        if self.decision_horizons:
+            # Labels may use events after the window, but not past this split.
+            max_h_us = int(round(max(self.decision_horizons) * 1_000_000.0))
+            ts = shard.events["timestamp_us"]
+            last_query_ts = int(ts[pos + self.seq_len - 1])
+            horizon_end = int(np.searchsorted(ts, last_query_ts + max_h_us, side="right"))
+            slice_end = max(pos + self.seq_len, min(label_end, horizon_end, len(shard)))
+            sl = shard.events[pos:slice_end]
+            vol = np.asarray(shard.features["vol_300s"][pos : pos + self.seq_len], dtype=np.float32)
+            packed = clock_decision_targets(
+                sl["timestamp_us"],
+                sl["log_return_bps"],
+                sl["side"],
+                np.arange(self.seq_len, dtype=np.int64),
+                self.decision_horizons,
+                vol_300s=vol,
+            )
+            for key, value in packed.items():
+                out[key] = torch.from_numpy(np.ascontiguousarray(value))
+        return out
