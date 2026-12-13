@@ -1,4 +1,4 @@
-"""Upload pretrained TickSSM-v3-3.5M weights and Model Card to HuggingFace Hub."""
+"""Upload pretrained TickSSM-3-3.5M weights and Model Card to HuggingFace Hub."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def main() -> None:
     api = HfApi()
     me = api.whoami()
     username = me["name"]
-    repo_id = f"{username}/TickSSM-v3-3.5M"
+    repo_id = f"{username}/TickSSM-3-3.5M"
     print(f"Authenticated as HuggingFace user: {username} -> target repo: {repo_id}")
 
     ckpt_path = Path("checkpoints_tickssm_v3/flowssm_best.pt")
@@ -94,7 +94,7 @@ def main() -> None:
             folder_path=str(tmp_dir),
             repo_id=repo_id,
             repo_type="model",
-            commit_message="Upload TickSSM-v3-3.5M pretrained weights and model card",
+            commit_message="Upload TickSSM-3-3.5M pretrained weights and model card",
         )
     print(f"Uploaded successfully to https://huggingface.co/{repo_id}")
 

@@ -3,7 +3,7 @@
 [![Paper PDF (TickSSM 3)](https://img.shields.io/badge/Paper_3-PDF-b31b1b.svg)](paper/tickssm_v3_report.pdf)
 [![Paper PDF (v2)](https://img.shields.io/badge/Paper_v2-PDF-555555.svg)](paper/tickssm_v2_report.pdf)
 [![Paper PDF (v1)](https://img.shields.io/badge/Paper_v1-PDF-7f7f7f.svg)](paper/tickssm_arxiv.pdf)
-[![HuggingFace TickSSM 3 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--v3--3.5M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-v3-3.5M)
+[![HuggingFace TickSSM 3 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--3--3.5M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-3-3.5M)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **TickSSM 3** (`3.54M` parameters, `d_model=216`, 6 layers, **192 KB constant streaming state**, exact $O(1)$ per tick) upgrades the continuous-time selective state-space backbone of TickSSM v2 into a single, monotone, multi-horizon streaming decision model:
@@ -80,7 +80,7 @@ import torch
 from huggingface_hub import hf_hub_download
 from tickssm import FlowSSM, FlowSSMConfig, OnlineRunSession
 
-ckpt_path = hf_hub_download(repo_id="koderAP/TickSSM-v3-3.5M", filename="tickssm_v3_3.5m.pt")
+ckpt_path = hf_hub_download(repo_id="koderAP/TickSSM-3-3.5M", filename="tickssm_v3_3.5m.pt")
 ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
 model = FlowSSM(FlowSSMConfig.from_dict(ckpt["config"]))
 model.load_state_dict(ckpt["model_state_dict"])
