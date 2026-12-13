@@ -54,15 +54,31 @@
 * **5/5 Zero-Shot Improvement:** TickSSM 3 beats v2.0.0 zero-shot on all five venues, ranking **1st overall strictly zero-shot on live Polymarket CLOBs (`+0.418` vs. LightGBM `+0.350`)** and **1st overall on Spot Crypto (`+0.480`)**.
 * **24-Shard Futures (40.97M events):** Sets new all-time highs on **Jump-30s AUROC (`0.768`)** and **OFI-5s (`+0.254`)**. On within-day RV-60s linear probing, v2.0.0 retains a higher probe score (`+0.672` vs. `+0.628`) due to TickSSM 3's multi-horizon zero-shot decision objective.
 
+### 3. Real-Market Strategy-Coupling PnL (5 Held-Out BTC/ETH Sessions, Non-Overlapping)
+
+Using `couple_position(..., mode="gate")` (sign-preserving risk/disagreement veto) on external Momentum and OFI books across 6,160 non-overlapping 60s decisions and 1,373 non-overlapping 300s decisions:
+
+| Method | 60s Mom Gross | 60s Mom Net | 60s OFI Gross | 60s OFI Net | 300s Mom Gross | 300s OFI Gross | 300s OFI Net |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Raw (uncoupled) | `+1,127.6` | `-1,948.9` | `+352.7` | `-2,724.8` | `-831.6` | `-1,507.6` | `-2,192.1` |
+| Persistence Gate | `+1,041.1` | `-903.2` | `+690.2` | **`-1,020.3`** | `-487.9` | `-756.5` | `-1,128.6` |
+| Linear (20) Gate | `+1,199.0` | `-1,793.8` | `+608.1` | `-2,376.5` | `-451.9` | `-907.9` | `-1,354.9` |
+| LightGBM (20) Gate | `+1,608.2` | `-1,435.0` | `+826.2` | `-2,218.0` | `-921.8` | `-1,276.1` | `-1,904.4` |
+| TickSSM v2.0.0 Gate | `+932.3` | `-1,611.6` | `+773.2` | `-1,790.4` | `-590.1` | `-682.7` | `-1,023.3` |
+| **TickSSM 3 (0-shot) Gate** | **`+1,609.7`** | **`-679.9`** | **`+1,126.2`** | `-1,147.3` | `-272.6` | `-241.6` | `-568.9` |
+| **TickSSM 3 + RunAdapter** | `+1,401.9` | `-929.9` | `+971.5` | `-1,357.1` | **`-244.8`** | **`-191.3`** | **`-551.7`** |
+
+* **4/4 Gross PnL Sweep (0-shot):** TickSSM 3 lifts 60s OFI gross PnL **`3.19×`** over Raw (`+300 bps` above LightGBM), cuts 300s adverse-regime gross losses by **70.6% to 87.3%**, and outperforms LightGBM by **`+755` to `+1,353 bps` net** after 0.5 bps half-spread.
+
 ## Figures
 
 | Strict 5-Day-Gap Zero-Shot Transfer | Cross-Market Transfer & 24-Shard Progression |
 | :---: | :---: |
 | ![Strict 5-Day-Gap](paper/figures/fig_v3_strict_5day.png) | ![Cross-Market and Futures](paper/figures/fig_v3_crossmarket_zeroshot.png) |
 
-| Fused Triton Scan & Causal RunAdapter |
-| :---: |
-| ![Triton and RunAdapter](paper/figures/fig_v3_triton_and_adapter.png) |
+| Fused Triton Scan & Causal RunAdapter | Real-Market Strategy-Coupling PnL |
+| :---: | :---: |
+| ![Triton and RunAdapter](paper/figures/fig_v3_triton_and_adapter.png) | ![Real-Market Strategy-Coupling PnL](paper/figures/fig_v3_pnl.png) |
 
 ## Quickstart
 

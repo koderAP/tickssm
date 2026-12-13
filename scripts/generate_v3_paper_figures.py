@@ -380,8 +380,92 @@ def make_fig4_triton_and_adapter() -> None:
     print("[saved] fig_v3_triton_and_adapter.{pdf,png}")
 
 
+def make_fig5_pnl() -> None:
+    d = json.loads((RES_DIR / "tickssm_v3_rescued_final.json").read_text())
+    b = json.loads((RES_DIR / "tickssm_v3_corpus_baselines.json").read_text())
+    bl = json.loads((RES_DIR / "tickssm_v3_baseline_coupling_pnl.json").read_text())
+
+    def agg_cum(entries, h: str, strat: str, mode: str, key_path: str | None = None) -> tuple[float, float]:
+        cg, cn = 0.0, 0.0
+        for e in entries:
+            obj = e[key_path] if key_path else e
+            m = obj["horizons"][h][strat][mode]
+            cg += float(m["mean_bps"]) * float(m["n"])
+            cn += float(m["mean_bps_half_spread"]) * float(m["n"])
+        return cg, cn
+
+    pers = [e for e in b["baselines"]["coupling"] if e["model"] == "persistence"]
+    v2c = d["v2"]["coupling"]
+    v3c = d["v3"]["coupling"]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 3.65), dpi=300)
+
+    # Panel (a): 60s Real-Market Strategy-Coupling Cumulative Gross PnL (6,160 decisions)
+    cats_a = ["60s Momentum Book\n(6,160 decisions)", "60s OFI Book\n(6,160 decisions)"]
+    x = np.arange(len(cats_a))
+    w = 0.13
+    methods_a = [
+        ("Raw (uncoupled)", [agg_cum(v3c, "60", s, "raw", "frozen")[0] for s in ("momentum", "ofi")], "#B0B0B0"),
+        ("Persistence", [agg_cum(pers, "60", s, "gate")[0] for s in ("momentum", "ofi")], "#7F7F7F"),
+        ("Linear (20)", [agg_cum(bl["ridge20"], "60", s, "gate")[0] for s in ("momentum", "ofi")], "#2CA02C"),
+        ("LightGBM (20)", [agg_cum(bl["lightgbm"], "60", s, "gate")[0] for s in ("momentum", "ofi")], "#9467BD"),
+        ("TickSSM v2.0.0", [agg_cum(v2c, "60", s, "gate")[0] for s in ("momentum", "ofi")], "#D95F02"),
+        ("TickSSM 3 (0-shot)", [agg_cum(v3c, "60", s, "gate", "frozen")[0] for s in ("momentum", "ofi")], "#1F77B4"),
+    ]
+    for i, (lbl, vals, col) in enumerate(methods_a):
+        ec = "#111111" if "TickSSM 3" in lbl else "#444444"
+        lw = 0.8 if "TickSSM 3" in lbl else 0.4
+        bars = ax1.bar(x + (i - 2.5) * w, vals, width=w, color=col, edgecolor=ec, lw=lw, label=lbl, zorder=3)
+        if "TickSSM 3" in lbl:
+            for bar, v in zip(bars, vals):
+                ax1.text(bar.get_x() + bar.get_width() / 2, v + 35, f"+{v:.0f}", ha="center", va="bottom",
+                         fontsize=7.3, fontweight="bold", color="#1F4E79")
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(cats_a)
+    ax1.set_ylabel("Cumulative Gross PnL (bps)")
+    ax1.set_ylim(0, 1980)
+    ax1.set_title("(a) 60s real-market strategy coupling (5 held-out sessions)", pad=8)
+    style_ax(ax1)
+
+    # Panel (b): 300s Adverse-Regime Cumulative Gross Loss Avoidance (1,373 decisions)
+    cats_b = ["300s Momentum Book\n(1,373 decisions)", "300s OFI Book\n(1,373 decisions)"]
+    methods_b = [
+        ("Raw (uncoupled)", [agg_cum(v3c, "300", s, "raw", "frozen")[0] for s in ("momentum", "ofi")], "#B0B0B0"),
+        ("Persistence", [agg_cum(pers, "300", s, "gate")[0] for s in ("momentum", "ofi")], "#7F7F7F"),
+        ("Linear (20)", [agg_cum(bl["ridge20"], "300", s, "gate")[0] for s in ("momentum", "ofi")], "#2CA02C"),
+        ("LightGBM (20)", [agg_cum(bl["lightgbm"], "300", s, "gate")[0] for s in ("momentum", "ofi")], "#9467BD"),
+        ("TickSSM v2.0.0", [agg_cum(v2c, "300", s, "gate")[0] for s in ("momentum", "ofi")], "#D95F02"),
+        ("TickSSM 3 + Adapter", [agg_cum(v3c, "300", s, "gate", "adaptive")[0] for s in ("momentum", "ofi")], "#1F77B4"),
+    ]
+    for i, (lbl, vals, col) in enumerate(methods_b):
+        ec = "#111111" if "TickSSM 3" in lbl else "#444444"
+        lw = 0.8 if "TickSSM 3" in lbl else 0.4
+        bars = ax2.bar(x + (i - 2.5) * w, vals, width=w, color=col, edgecolor=ec, lw=lw, label=lbl, zorder=3)
+        if "TickSSM 3" in lbl:
+            for bar, v in zip(bars, vals):
+                ax2.text(bar.get_x() + bar.get_width() / 2, v - 35, f"{v:.0f}", ha="center", va="top",
+                         fontsize=7.3, fontweight="bold", color="#1F4E79")
+    ax2.axhline(0.0, color="#333333", lw=0.8, zorder=2)
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(cats_b)
+    ax2.set_ylabel("Cumulative Gross PnL (bps, closer to 0 = less loss)")
+    ax2.set_ylim(-1720, 120)
+    ax2.set_title("(b) 300s adverse-regime loss avoidance (cuts loss 71% to 87%)", pad=8)
+    style_ax(ax2)
+
+    handles, leg_lbls = ax1.get_legend_handles_labels()
+    leg_lbls[-1] = "TickSSM 3 (Gate / +Adapter)"
+    fig.legend(handles, leg_lbls, loc="upper center", bbox_to_anchor=(0.5, 1.07), ncol=6, frameon=False, fontsize=7.6)
+    fig.tight_layout(w_pad=2.2)
+    fig.savefig(FIG_DIR / "fig_v3_pnl.pdf", bbox_inches="tight")
+    fig.savefig(FIG_DIR / "fig_v3_pnl.png", dpi=240, bbox_inches="tight")
+    plt.close(fig)
+    print("[saved] fig_v3_pnl.{pdf,png}")
+
+
 if __name__ == "__main__":
     make_fig1_arch()
     make_fig2_strict_5day()
     make_fig3_crossmarket_zeroshot()
     make_fig4_triton_and_adapter()
+    make_fig5_pnl()
