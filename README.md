@@ -1,26 +1,26 @@
-# TickSSM v3: Nested Multi-Horizon Order-Flow Forecasting with Fused Continuous-Time Scans
+# TickSSM 3: Nested Multi-Horizon Order-Flow Forecasting with Fused Continuous-Time Scans
 
-[![Paper PDF (v3)](https://img.shields.io/badge/Paper_v3-PDF-b31b1b.svg)](paper/tickssm_v3_report.pdf)
+[![Paper PDF (TickSSM 3)](https://img.shields.io/badge/Paper_3-PDF-b31b1b.svg)](paper/tickssm_v3_report.pdf)
 [![Paper PDF (v2)](https://img.shields.io/badge/Paper_v2-PDF-555555.svg)](paper/tickssm_v2_report.pdf)
 [![Paper PDF (v1)](https://img.shields.io/badge/Paper_v1-PDF-7f7f7f.svg)](paper/tickssm_arxiv.pdf)
-[![HuggingFace v3 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--v3--3.5M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-v3-3.5M)
+[![HuggingFace TickSSM 3 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--v3--3.5M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-v3-3.5M)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**TickSSM v3** (`3.54M` parameters, `d_model=216`, 6 layers, **192 KB constant streaming state**, exact $O(1)$ per tick) upgrades the continuous-time selective state-space backbone of TickSSM v2 into a single, monotone, multi-horizon streaming decision model:
+**TickSSM 3** (`3.54M` parameters, `d_model=216`, 6 layers, **192 KB constant streaming state**, exact $O(1)$ per tick) upgrades the continuous-time selective state-space backbone of TickSSM v2 into a single, monotone, multi-horizon streaming decision model:
 
 1. **Fused Triton ZOH Scan (`34.2x` faster) & 16-Dim Causal Microstructure Parity:** Replaces PyTorch's associative scan loop with a warp-coalesced fused Triton forward/backward kernel (`403.3 ms -> 11.8 ms` per layer on A40, backward error `< 3.8e-6`, `4.89 GB` peak VRAM at `B=24, L=1024`), while expanding the zero-lookahead causal stream from 9 to 16 channels (multi-scale volatility, arrival rate, and order-flow imbalance) with full VICReg protection (`lambda_VIC = 1.0`, `val_std = 0.94`).
 2. **Anchored Nested Multi-Horizon `DecisionHead`:** Emits six monotone wall-clock forecasts at `H = (5, 15, 30, 60, 300, 900)` seconds for realized volatility, trade count, return, order-flow imbalance, and jump probability from a single hidden state. Variance and count are positive partial sums anchored end-to-end to causal trailing `(vol_300s, rate_300s)`, guaranteeing **100% horizon monotonicity** by construction and strong zero-shot generalization with zero refit.
 3. **Causal Run-Time Adaptation (`RunAdapter`) & Strategy Coupling:** Keeps the 3.54M weights permanently frozen at deployment while applying slow affine calibration strictly after each horizon elapses, and sizes or vetoes an external strategy position in `[-1, 1]` via `couple_position` without ever reversing the user's directional sign.
 
-![TickSSM v3 Architecture](paper/figures/fig_v3_architecture.png)
+![TickSSM 3 Architecture](paper/figures/fig_v3_architecture.png)
 
 ## Key Results
 
 ### 1. Strict 5-Day-Gap Non-Overlapping Transfer (Held-Out BTC/ETH, Jan 16 to 20, 2025)
 
-`Linear (20)`, `LightGBM (20)`, `v2.0.0 (Probe)`, `v3 (Probe)`, and `v3 (h+20)` fit per-horizon heads on Jan 8 to 10; **TickSSM v3 (0-shot)** uses its single pretrained `DecisionHead` with **zero train-day refit** (Spearman RankIC for regression; AUROC for Jump):
+`Linear (20)`, `LightGBM (20)`, `v2.0.0 (Probe)`, `TickSSM 3 (Probe)`, and `TickSSM 3 (h+20)` fit per-horizon heads on Jan 8 to 10; **TickSSM 3 (0-shot)** uses its single pretrained `DecisionHead` with **zero train-day refit** (Spearman RankIC for regression; AUROC for Jump):
 
-| Quantity | Horizon | Linear (20) | LightGBM (20) | v2.0.0 (Probe) | **v3 (0-shot)** | **v3 (Probe)** | **v3 (h+20)** |
+| Quantity | Horizon | Linear (20) | LightGBM (20) | v2.0.0 (Probe) | **TickSSM 3 (0-shot)** | **TickSSM 3 (Probe)** | **TickSSM 3 (h+20)** |
 |---|---|---:|---:|---:|---:|---:|---:|
 | **OFI** | 15s | `+0.176` | `+0.201` | `+0.217` | `+0.222` | `+0.225` | **`+0.227`** |
 | **OFI** | 60s | `+0.133` | `+0.112` | `+0.164` | **`+0.180`** | `+0.175` | `+0.173` |
@@ -37,7 +37,7 @@
 | **Jump (AUROC)** | 15s | `0.810` | `0.794` | `0.756` | `0.773` | `0.827` | **`0.838`** |
 | **Jump (AUROC)** | 15min | `0.717` | `0.727` | `0.697` | **`0.738`** | `0.730` | `0.730` |
 
-* **13/20 outright wins (+3 ties within `0.002`):** Pure frozen-state `v3 (Probe)` beats `v2.0.0 (Probe)` on **19/20 rows** (lifting Jump-15s from `0.756 -> 0.827`), and `v3 (h+20)` beats LightGBM on Vol-15s (`+0.756`), Jump-15s (`0.838`), and Return-5m (`+0.073`) while tying within `0.002` on Vol-60s, Vol-15m, and Count-15s. LightGBM drops to 5/20 and Linear-20 to 2/20.
+* **13/20 outright wins (+3 ties within `0.002`):** Pure frozen-state `TickSSM 3 (Probe)` beats `v2.0.0 (Probe)` on **19/20 rows** (lifting Jump-15s from `0.756 -> 0.827`), and `TickSSM 3 (h+20)` beats LightGBM on Vol-15s (`+0.756`), Jump-15s (`0.838`), and Return-5m (`+0.073`) while tying within `0.002` on Vol-60s, Vol-15m, and Count-15s. LightGBM drops to 5/20 and Linear-20 to 2/20.
 * **Online adaptation:** Causal `RunAdapter` boosts zero-shot 15s and 60s volatility online (`+0.693 -> +0.742` and `+0.718 -> +0.738`) with zero train-day refit.
 
 ### 2. Cross-Market Transfer Across Five Venues (Vol-60s Spearman RankIC)
@@ -48,11 +48,11 @@
 | LightGBM (20 feats) | `+0.441` | **`+0.794`** | **`+0.635`** | `+0.282` | `+0.350` |
 | TickSSM v2.0.0 (0-shot) | `+0.266` | `+0.439` | `+0.524` | `+0.096` | `+0.379` |
 | TickSSM v2.0.0 (Probe) | `+0.461` | `+0.753` | `+0.580` | `+0.153` | `+0.302` |
-| **TickSSM v3 (0-shot)** | `+0.358` | `+0.585` | `+0.531` | `+0.168` | **`+0.418`** |
-| **TickSSM v3 (Probe)** | **`+0.480`** | `+0.747` | `+0.594` | `+0.234` | `+0.224` |
+| **TickSSM 3 (0-shot)** | `+0.358` | `+0.585` | `+0.531` | `+0.168` | **`+0.418`** |
+| **TickSSM 3 (Probe)** | **`+0.480`** | `+0.747` | `+0.594` | `+0.234` | `+0.224` |
 
-* **5/5 Zero-Shot Improvement:** TickSSM v3 beats v2.0.0 zero-shot on all five venues, ranking **1st overall strictly zero-shot on live Polymarket CLOBs (`+0.418` vs. LightGBM `+0.350`)** and **1st overall on Spot Crypto (`+0.480`)**.
-* **24-Shard Futures (40.97M events):** Sets new all-time highs on **Jump-30s AUROC (`0.768`)** and **OFI-5s (`+0.254`)**. On within-day RV-60s linear probing, v2.0.0 retains a higher probe score (`+0.672` vs. `+0.628`) due to v3's multi-horizon zero-shot decision objective.
+* **5/5 Zero-Shot Improvement:** TickSSM 3 beats v2.0.0 zero-shot on all five venues, ranking **1st overall strictly zero-shot on live Polymarket CLOBs (`+0.418` vs. LightGBM `+0.350`)** and **1st overall on Spot Crypto (`+0.480`)**.
+* **24-Shard Futures (40.97M events):** Sets new all-time highs on **Jump-30s AUROC (`0.768`)** and **OFI-5s (`+0.254`)**. On within-day RV-60s linear probing, v2.0.0 retains a higher probe score (`+0.672` vs. `+0.628`) due to TickSSM 3's multi-horizon zero-shot decision objective.
 
 ## Figures
 
@@ -71,7 +71,7 @@
 python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m pytest -v
 
-# 2. Pretrain TickSSM v3 on multi-market shards (auto-uses Fused Triton scan on CUDA)
+# 2. Pretrain TickSSM 3 on multi-market shards (auto-uses Fused Triton scan on CUDA)
 .venv/bin/python -m tickssm.train --data-dir data/shards --v3 --out-dir checkpoints_tickssm_v3
 ```
 

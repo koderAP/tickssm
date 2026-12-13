@@ -1,4 +1,4 @@
-"""Generate 4 publication-grade NeurIPS/MC-JEPA-style vector figures for TickSSM v3.
+"""Generate 4 publication-grade NeurIPS/MC-JEPA-style vector figures for TickSSM 3.
 
 All empirical figures load directly from verified JSONs in results/:
   - fig_v3_architecture.{pdf,png}
@@ -62,7 +62,7 @@ def _arrow(ax, x1, y1, x2, y2, color="#222222", lw=1.25, ls="-", rad=0.0, zorder
                                  connectionstyle=f"arc3,rad={rad}", zorder=zorder))
 
 
-def _badge(ax, x, y, label="v3"):
+def _badge(ax, x, y, label="T3"):
     ax.add_patch(FancyBboxPatch((x, y), 0.34, 0.18, boxstyle="round,pad=0.015,rounding_size=0.07",
                                 facecolor="#1F4E79", edgecolor="#143352", linewidth=0.7, zorder=7))
     ax.text(x + 0.17, y + 0.09, label, ha="center", va="center", fontsize=6.6, fontweight="bold", color="#FFFFFF", zorder=8)
@@ -137,7 +137,7 @@ def make_fig1_arch() -> None:
     ax.text(8.72, 1.08, r"$\bullet\;\bullet\;\bullet$", ha="center", va="center", fontsize=11, color="#333333")
 
     _box(ax, 4.72, 1.56, 8.45, 0.54,
-         r"TickSSM v3 Backbone  ($d_{\mathrm{model}}{=}216,\; 6\times$ ZOH SSM,  3.54M params)",
+         r"TickSSM 3 Backbone  ($d_{\mathrm{model}}{=}216,\; 6\times$ ZOH SSM,  3.54M params)",
          fc="#FFFDF9", ec="#8C4A1E", lw=1.8, fontsize=9.6, bold=True, rounding=0.14)
     ax.text(12.96, 1.67, r"63 shards, VICReg=1.0", ha="right", va="center", fontsize=7.1, style="italic", color="#7A4420")
 
@@ -199,44 +199,44 @@ def make_fig2_strict_5day() -> None:
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 3.45), dpi=300)
 
-    # Panel (a): Order-Flow Imbalance (OFI) across all 4 horizons (v3 sweeps 4/4!)
+    # Panel (a): Order-Flow Imbalance (OFI) across all 4 horizons (TickSSM 3 sweeps 4/4!)
     series_a = [
         ("Persistence", [b["ofi"][h]["persistence"]["spearman"] for h in hs], "#7F7F7F", ":", "o"),
         ("Linear (20)", [b["ofi"][h]["ridge20"]["spearman"] for h in hs], "#2CA02C", "--", "s"),
         ("LightGBM (20)", [b["ofi"][h]["lightgbm"]["spearman"] for h in hs], "#9467BD", "--", "^"),
         ("TickSSM v2.0.0", [v2["ofi"][h]["tickssm_v2_ridge"]["spearman"] for h in hs], "#D95F02", "-", "D"),
-        ("TickSSM v3 (0-shot)", [v3["ofi"][h]["tickssm_v3"]["spearman"] for h in hs], "#1F77B4", "-", "o"),
+        ("TickSSM 3 (0-shot)", [v3["ofi"][h]["tickssm_v3"]["spearman"] for h in hs], "#1F77B4", "-", "o"),
     ]
     for lbl, vals, col, ls, mk in series_a:
-        lw = 2.2 if "v3" in lbl else 1.25
-        ms = 6.0 if "v3" in lbl else 4.5
-        ax1.plot(x, vals, label=lbl, color=col, ls=ls, marker=mk, lw=lw, markersize=ms, zorder=5 if "v3" in lbl else 3)
+        lw = 2.2 if "TickSSM 3" in lbl else 1.25
+        ms = 6.0 if "TickSSM 3" in lbl else 4.5
+        ax1.plot(x, vals, label=lbl, color=col, ls=ls, marker=mk, lw=lw, markersize=ms, zorder=5 if "TickSSM 3" in lbl else 3)
 
     ax1.set_xticks(x)
     ax1.set_xticklabels(hlbls)
     ax1.set_ylabel("Spearman RankIC (non-overlapping)")
     ax1.set_ylim(-0.03, 0.26)
-    ax1.set_title("(a) Order-flow imbalance (v3 sweeps 4/4 horizons zero-shot)", pad=8)
+    ax1.set_title("(a) Order-flow imbalance (TickSSM 3 sweeps 4/4 horizons zero-shot)", pad=8)
     style_ax(ax1)
 
-    # Panel (b): Trade Count across all 4 horizons (v3 ties/beats LGBM zero-shot!)
+    # Panel (b): Trade Count across all 4 horizons (TickSSM 3 ties/beats LGBM zero-shot!)
     series_b = [
         ("Persistence", [b["count"][h]["persistence"]["spearman"] for h in hs], "#7F7F7F", ":", "o"),
         ("Linear (20)", [b["count"][h]["ridge20"]["spearman"] for h in hs], "#2CA02C", "--", "s"),
         ("LightGBM (20)", [b["count"][h]["lightgbm"]["spearman"] for h in hs], "#9467BD", "--", "^"),
         ("TickSSM v2.0.0", [v2["count"][h]["tickssm_v2_ridge"]["spearman"] for h in hs], "#D95F02", "-", "D"),
-        ("TickSSM v3 (0-shot)", [v3["count"][h]["tickssm_v3"]["spearman"] for h in hs], "#1F77B4", "-", "o"),
+        ("TickSSM 3 (0-shot)", [v3["count"][h]["tickssm_v3"]["spearman"] for h in hs], "#1F77B4", "-", "o"),
     ]
     for lbl, vals, col, ls, mk in series_b:
-        lw = 2.2 if "v3" in lbl else 1.25
-        ms = 6.0 if "v3" in lbl else 4.5
-        ax2.plot(x, vals, label=lbl, color=col, ls=ls, marker=mk, lw=lw, markersize=ms, zorder=5 if "v3" in lbl else 3)
+        lw = 2.2 if "TickSSM 3" in lbl else 1.25
+        ms = 6.0 if "TickSSM 3" in lbl else 4.5
+        ax2.plot(x, vals, label=lbl, color=col, ls=ls, marker=mk, lw=lw, markersize=ms, zorder=5 if "TickSSM 3" in lbl else 3)
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(hlbls)
     ax2.set_ylabel("Spearman RankIC (non-overlapping)")
     ax2.set_ylim(0.73, 0.91)
-    ax2.set_title("(b) Trade arrival count (v3 beats LGBM at 5m & 15m zero-shot)", pad=8)
+    ax2.set_title("(b) Trade arrival count (TickSSM 3 beats LGBM at 5m & 15m zero-shot)", pad=8)
     style_ax(ax2)
 
     handles, leg_lbls = ax1.get_legend_handles_labels()
@@ -269,19 +269,19 @@ def make_fig3_crossmarket_zeroshot() -> None:
         ("HAR", har_v, "#2CA02C"),
         ("LightGBM", lgb_v, "#9467BD"),
         ("v2.0.0 (0-shot)", v2_zs, "#F4A582"),
-        ("v3 (0-shot)", v3_zs, "#6BAED6"),
-        ("v3 (Probe)", v3_pr, "#1F77B4"),
+        ("TickSSM 3 (0-shot)", v3_zs, "#6BAED6"),
+        ("TickSSM 3 (Probe)", v3_pr, "#1F77B4"),
     ]
     for i, (lbl, vals, col) in enumerate(bars_spec):
-        ec = "#111111" if "v3" in lbl else "#444444"
-        lw = 0.65 if "v3" in lbl else 0.35
+        ec = "#111111" if "TickSSM 3" in lbl else "#444444"
+        lw = 0.65 if "TickSSM 3" in lbl else 0.35
         ax1.bar(x + (i - 2) * w, vals, width=w, color=col, edgecolor=ec, linewidth=lw, label=lbl, zorder=3)
 
     ax1.set_xticks(x)
     ax1.set_xticklabels(vlbls)
     ax1.set_ylabel("Vol-60s Spearman RankIC")
     ax1.set_ylim(0.0, 0.94)
-    ax1.set_title("(a) Cross-market transfer (v3 improves 0-shot on 5/5 venues)", pad=8)
+    ax1.set_title("(a) Cross-market transfer (TickSSM 3 improves 0-shot on 5/5 venues)", pad=8)
     style_ax(ax1)
     ax1.legend(loc="upper right", ncol=2, frameon=True, facecolor="#FFFFFF", edgecolor="#DDDDDD", fontsize=7.0)
 
@@ -298,7 +298,7 @@ def make_fig3_crossmarket_zeroshot() -> None:
         ("EvtTfm", *agg(v2, "transformer")),
         ("v1", *agg(v2, "tickssm_v1")),
         ("v2.0", *agg(v2, "tickssm_v22_full")),
-        ("v3", *agg(v3, "tickssm_v22_full")),
+        ("T3", *agg(v3, "tickssm_v22_full")),
     ]
     px = np.arange(len(prog))
     ax2_r = ax2.twinx()
@@ -363,8 +363,8 @@ def make_fig4_triton_and_adapter() -> None:
 
     ax2.bar(px - 1.5 * w, p_vals, width=w, color="#7F7F7F", edgecolor="#444444", lw=0.4, label="Persistence", zorder=3)
     ax2.bar(px - 0.5 * w, l_vals, width=w, color="#2CA02C", edgecolor="#444444", lw=0.4, label="Linear (20)", zorder=3)
-    ax2.bar(px + 0.5 * w, z_vals, width=w, color="#6BAED6", edgecolor="#111111", lw=0.6, label="v3 (0-shot)", zorder=3)
-    ax2.bar(px + 1.5 * w, a_vals, width=w, color="#1F77B4", edgecolor="#111111", lw=0.7, label="v3 + RunAdapter", zorder=3)
+    ax2.bar(px + 0.5 * w, z_vals, width=w, color="#6BAED6", edgecolor="#111111", lw=0.6, label="TickSSM 3 (0-shot)", zorder=3)
+    ax2.bar(px + 1.5 * w, a_vals, width=w, color="#1F77B4", edgecolor="#111111", lw=0.7, label="TickSSM 3 + RunAdapter", zorder=3)
     ax2.set_xticks(px)
     ax2.set_xticklabels(hlbls)
     ax2.set_ylabel("Vol Spearman RankIC (5-day gap)")

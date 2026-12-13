@@ -26,16 +26,16 @@ tags:
 library_name: pytorch
 ---
 
-# TickSSM-v3-3.5M
+# TickSSM 3 (3.54M)
 
-**TickSSM v3** is a 3.54M-parameter continuous-time order-flow foundation model built on a $\\Delta t$-conditioned Selective State-Space Model (SSM) with exact unit-DC-gain Zero-Order Hold (ZOH) discretization, a fused Triton parallel scan (`34.2x` speedup), an anchored nested multi-horizon `DecisionHead` (5s to 15min), and causal session-local `RunAdapter` adaptation.
+**TickSSM 3** is a 3.54M-parameter continuous-time order-flow foundation model built on a $\\Delta t$-conditioned Selective State-Space Model (SSM) with exact unit-DC-gain Zero-Order Hold (ZOH) discretization, a fused Triton parallel scan (`34.2x` speedup), an anchored nested multi-horizon `DecisionHead` (5s to 15min), and causal session-local `RunAdapter` adaptation.
 
-- **Paper:** [TickSSM v3 PDF](https://github.com/koderAP/tickssm/blob/v3/paper/tickssm_v3_report.pdf)
+- **Paper:** [TickSSM 3 PDF](https://github.com/koderAP/tickssm/blob/v3/paper/tickssm_v3_report.pdf)
 - **Code:** [github.com/koderAP/tickssm](https://github.com/koderAP/tickssm)
 - **Parameters:** 3,537,111 (6 layers, $d_{\\text{model}} = 216$, $d_{\\text{state}} = 16$, $d_{\\text{conv}} = 4$, 16-dim causal input, $a_{\\min} = 10^{-4}\\text{ s}^{-1}$)
 - **Streaming State:** 192 KB constant, exact $O(1)$ per tick
 
-## What Is New in TickSSM v3
+## What Is New in TickSSM 3
 1. **Fused Triton ZOH Scan (`34.2x` faster) & 16-Dim Causal Microstructure Parity:** Warp-coalesced Triton forward/backward kernel (`403.3 ms -> 11.8 ms`, error `< 3.8e-6`, `4.89 GB` peak VRAM at `B=24, L=1024`) with 16 strictly causal microstructure channels and full VICReg (`lambda_VIC = 1.0`, `val_std = 0.94`).
 2. **Anchored Nested Multi-Horizon `DecisionHead`:** Emits six monotone wall-clock forecasts at `H = (5, 15, 30, 60, 300, 900)` seconds for realized volatility, trade count, return, order-flow imbalance, and jump probability, anchored end-to-end to trailing `(vol_300s, rate_300s)` for 100% monotonicity by construction.
 3. **Causal `RunAdapter` & Strategy Coupling:** Calibrates forecasts online strictly after each horizon elapses while keeping all 3.54M weights frozen, and couples to any external strategy signal in `[-1, 1]` without altering its directional sign.
