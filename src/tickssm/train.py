@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -12,7 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from tickssm.data import OrderFlowSequenceDataset
-from tickssm.model import FlowSSM, FlowSSMConfig
+from tickssm.model import FlowSSM, FlowSSMConfig, v3_preset
 from tickssm.transformer_model import EventTransformer, EventTransformerConfig
 
 
@@ -45,6 +46,7 @@ def evaluate_val(
         "summary": 0.0,
         "vicreg": 0.0,
         "emb_std": 0.0,
+        "decision": 0.0,
     }
     amp_ctx = (
         torch.amp.autocast("cuda", dtype=torch.bfloat16)
@@ -67,6 +69,8 @@ def evaluate_val(
         totals["summary"] += float(loss.summary_loss.item())
         totals["vicreg"] += float(loss.vicreg_loss.item())
         totals["emb_std"] += float(loss.emb_std.item())
+        if loss.decision_loss is not None:
+            totals["decision"] += float(loss.decision_loss.item())
         n += 1
     model.train()
     return {k: v / max(n, 1) for k, v in totals.items()}
@@ -114,6 +118,9 @@ def main() -> None:
     parser.add_argument("--clock-summary-weight", type=float, default=0.0, help="Weight for self-supervised clock-time summary head (10s/60s RV + 5s count)")
     parser.add_argument("--shock-jepa", action="store_true", help="Enable Shock-Conditioned Market-JEPA factor-loading modulation")
     parser.add_argument("--init-from", type=Path, default=None, help="Optional checkpoint path to warm-start model weights (strict=False)")
+    parser.add_argument("--v3", action="store_true", help="TickSSM v3 preset: 3-4M params, nested 5s-15min forecasts, run-adaptive readout")
+    parser.add_argument("--decision-horizons", type=float, nargs="+", default=None, help="Clock horizons in seconds (v3 default 5 15 30 60 300 900)")
+    parser.add_argument("--decision-weight", type=float, default=None, help="Loss weight on the nested clock decision head")
     args = parser.parse_args()
 
     device = resolve_device(args.device)
@@ -130,10 +137,88 @@ def main() -> None:
     shards = discover_shards(args.data_dir)
     print(f"Using device={device} (bf16={args.bf16}) | found {len(shards)} shard(s)", flush=True)
 
-    in_feats = args.in_features if args.in_features > 0 else (9 if args.v2 else 6)
-    train_ds = OrderFlowSequenceDataset(shards, seq_len=args.seq_len, stride=args.stride, split="train", use_v2_features=args.v2, in_features=in_feats)
-    val_ds = OrderFlowSequenceDataset(shards, seq_len=args.seq_len, stride=args.stride, split="val", use_v2_features=args.v2, in_features=in_feats)
-    print(f"Windows: train={len(train_ds):,}, val={len(val_ds):,} (v2={args.v2}, in_features={in_feats}, regime_skip={args.regime_skip}, balanced={args.balanced_shards})", flush=True)
+    def _passed(flag: str) -> bool:
+        return any(a == flag or a.startswith(flag + "=") for a in sys.argv[1:])
+
+    decision_horizons: tuple[float, ...] = ()
+    if args.v3:
+        if args.arch != "ssm":
+            raise SystemExit("TickSSM v3 is an SSM. Drop --arch transformer.")
+        cfg = v3_preset()
+        if _passed("--d-model"):
+            cfg.d_model = args.d_model
+        if _passed("--n-layers"):
+            cfg.n_layers = args.n_layers
+        if _passed("--d-state"):
+            cfg.d_state = args.d_state
+        if _passed("--in-features"):
+            cfg.in_features = args.in_features
+        if args.decision_horizons is not None:
+            cfg.decision_horizons_sec = tuple(float(h) for h in args.decision_horizons)
+        if args.decision_weight is not None:
+            cfg.decision_weight = args.decision_weight
+        if _passed("--jepa-horizons"):
+            cfg.jepa_horizons = tuple(h for h in args.jepa_horizons if h < args.seq_len)
+        else:
+            cfg.jepa_horizons = tuple(h for h in cfg.jepa_horizons if h < args.seq_len)
+        if _passed("--vicreg-weight"):
+            cfg.vicreg_weight = args.vicreg_weight
+        cfg.grad_checkpoint = args.grad_checkpoint
+        in_feats = cfg.in_features
+        decision_horizons = cfg.decision_horizons_sec
+        model = FlowSSM(cfg).to(device)
+    else:
+        in_feats = args.in_features if args.in_features > 0 else (9 if args.v2 else 6)
+        horizons = tuple(h for h in args.jepa_horizons if h < args.seq_len)
+        if args.arch == "transformer":
+            cfg = EventTransformerConfig(
+                in_features=in_feats,
+                d_model=args.d_model,
+                n_layers=args.n_layers,
+                max_seq_len=max(args.seq_len, 1024),
+                jepa_horizons=horizons,
+            )
+            model = EventTransformer(cfg).to(device)
+        else:
+            cfg = FlowSSMConfig(
+                in_features=in_feats,
+                d_model=args.d_model,
+                n_layers=args.n_layers,
+                d_state=args.d_state,
+                jepa_horizons=horizons,
+                grad_checkpoint=args.grad_checkpoint,
+                a_min=1e-4 if args.v2 else 0.005,
+                clock_summary_weight=args.clock_summary_weight,
+                shock_jepa=args.shock_jepa,
+                use_regime_skip=args.regime_skip,
+                vicreg_weight=args.vicreg_weight,
+            )
+            model = FlowSSM(cfg).to(device)
+
+    train_ds = OrderFlowSequenceDataset(
+        shards,
+        seq_len=args.seq_len,
+        stride=args.stride,
+        split="train",
+        use_v2_features=args.v2 or in_feats > 6,
+        in_features=in_feats,
+        decision_horizons=decision_horizons,
+    )
+    val_ds = OrderFlowSequenceDataset(
+        shards,
+        seq_len=args.seq_len,
+        stride=args.stride,
+        split="val",
+        use_v2_features=args.v2 or in_feats > 6,
+        in_features=in_feats,
+        decision_horizons=decision_horizons,
+    )
+    print(
+        f"Windows: train={len(train_ds):,}, val={len(val_ds):,} "
+        f"(v3={args.v3}, in_features={in_feats}, regime_skip={getattr(cfg, 'use_regime_skip', False)}, "
+        f"balanced={args.balanced_shards})",
+        flush=True,
+    )
 
     pin = device.type == "cuda"
     sampler = None
@@ -153,43 +238,23 @@ def main() -> None:
     )
     val_loader = DataLoader(
         val_ds,
-        batch_size=args.batch_size,
+        batch_size=max(1, args.batch_size // 2),
         shuffle=False,
         num_workers=min(args.num_workers, 2),
         pin_memory=pin,
     )
 
-    horizons = tuple(h for h in args.jepa_horizons if h < args.seq_len)
-    if args.arch == "transformer":
-        cfg = EventTransformerConfig(
-            in_features=in_feats,
-            d_model=args.d_model,
-            n_layers=args.n_layers,
-            max_seq_len=max(args.seq_len, 1024),
-            jepa_horizons=horizons,
-        )
-        model = EventTransformer(cfg).to(device)
-    else:
-        cfg = FlowSSMConfig(
-            in_features=in_feats,
-            d_model=args.d_model,
-            n_layers=args.n_layers,
-            d_state=args.d_state,
-            jepa_horizons=horizons,
-            grad_checkpoint=args.grad_checkpoint,
-            a_min=1e-4 if args.v2 else 0.005,
-            clock_summary_weight=args.clock_summary_weight,
-            shock_jepa=args.shock_jepa,
-            use_regime_skip=args.regime_skip,
-            vicreg_weight=args.vicreg_weight,
-        )
-        model = FlowSSM(cfg).to(device)
     if args.init_from is not None:
         init_ckpt = torch.load(args.init_from, map_location=device, weights_only=False)
         missing, unexpected = model.load_state_dict(init_ckpt["model_state_dict"], strict=False)
         print(f"Warm-started from {args.init_from} (missing={len(missing)}, unexpected={len(unexpected)})", flush=True)
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"[{args.arch}] trainable parameters: {n_params:,} | JEPA horizons: {horizons}", flush=True)
+    jepa_h = getattr(cfg, "jepa_horizons", ())
+    print(
+        f"[{args.arch}{' v3' if args.v3 else ''}] trainable parameters: {n_params:,} | "
+        f"JEPA horizons: {jepa_h} | decision horizons: {decision_horizons}",
+        flush=True,
+    )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     steps_per_epoch = args.max_steps if args.max_steps > 0 else max(len(train_loader), 1)
@@ -280,7 +345,8 @@ def main() -> None:
                     f"loss={running/steps_in_epoch:.4f} "
                     f"(dt={loss_bd.dt_nll.item():.3f} side={loss_bd.side_bce.item():.3f} "
                     f"jepa={loss_bd.jepa_loss.item():.3f} sum={loss_bd.summary_loss.item():.3f} "
-                    f"vic={loss_bd.vicreg_loss.item():.3f} std={loss_bd.emb_std.item():.2f}) "
+                    f"vic={loss_bd.vicreg_loss.item():.3f} dec={0.0 if loss_bd.decision_loss is None else loss_bd.decision_loss.item():.3f} "
+                    f"std={loss_bd.emb_std.item():.2f}) "
                     f"| {steps_in_epoch/dt:.1f} it/s{vram_str}",
                     flush=True,
                 )

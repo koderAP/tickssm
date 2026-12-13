@@ -17,6 +17,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from tickssm.decision import DecisionHead, decision_loss, v3_preset_kwargs
 from tickssm.mtpp import MTPPHead
 from tickssm.ssm import ContinuousTimeSSMBlock, RMSNorm, SSMBlockState
 
@@ -43,10 +44,14 @@ class FlowSSMConfig:
     clock_summary_weight: float = 0.0
     shock_jepa: bool = False
     use_regime_skip: bool = False
+    decision_horizons_sec: tuple[float, ...] = ()
+    decision_weight: float = 0.0
+    decision_anchor: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
         d["jepa_horizons"] = list(self.jepa_horizons)
+        d["decision_horizons_sec"] = list(self.decision_horizons_sec)
         return d
 
     @classmethod
@@ -54,7 +59,14 @@ class FlowSSMConfig:
         d = dict(d)
         if "jepa_horizons" in d:
             d["jepa_horizons"] = tuple(d["jepa_horizons"])
+        if "decision_horizons_sec" in d and d["decision_horizons_sec"] is not None:
+            d["decision_horizons_sec"] = tuple(float(h) for h in d["decision_horizons_sec"])
         return cls(**d)
+
+
+def v3_preset() -> FlowSSMConfig:
+    """TickSSM v3 preset: 3–4M parameters, nested clock forecasts, run-time adapter."""
+    return FlowSSMConfig(**v3_preset_kwargs())
 
 
 @dataclass
@@ -68,6 +80,7 @@ class PretrainLossBreakdown:
     summary_loss: torch.Tensor
     vicreg_loss: torch.Tensor
     emb_std: torch.Tensor
+    decision_loss: torch.Tensor | None = None
 
 
 class FlowSSMBackbone(nn.Module):
@@ -207,6 +220,13 @@ class FlowSSM(nn.Module):
         else:
             self.shock_proj = None
             self.shock_beta = None
+        self.decision_head = (
+            DecisionHead(config.d_model, config.decision_horizons_sec)
+            if config.decision_horizons_sec
+            else None
+        )
+        if self.decision_head is not None:
+            self.decision_head.anchor = bool(config.decision_anchor)
 
     @torch.no_grad()
     def update_ema(self) -> None:
@@ -247,6 +267,23 @@ class FlowSSM(nn.Module):
         states: list[SSMBlockState],
     ) -> tuple[torch.Tensor, list[SSMBlockState]]:
         return self.backbone.step(x_t, log_dt_t, states)
+
+    def forecast(
+        self,
+        h: torch.Tensor,
+        x: torch.Tensor | None = None,
+        vol_bps: torch.Tensor | None = None,
+        rate_per_sec: torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
+        """Nested clock forecasts from a hidden state. Requires a v3 decision head."""
+        if self.decision_head is None:
+            raise RuntimeError("Decision head is disabled. Construct the model with decision_horizons_sec set.")
+        if self.decision_head.anchor and x is not None:
+            if vol_bps is None and x.shape[-1] >= 9:
+                vol_bps = torch.expm1(x[..., 8]).clamp_min(0.0)
+            if rate_per_sec is None and x.shape[-1] >= 12:
+                rate_per_sec = torch.expm1(x[..., 11]).clamp_min(0.0)
+        return self.decision_head(h, vol_bps=vol_bps, rate_per_sec=rate_per_sec)
 
     @staticmethod
     def _window_sum(prefix: torch.Tensor, horizon: int) -> torch.Tensor:
@@ -356,6 +393,28 @@ class FlowSSM(nn.Module):
             denom = mask.sum().clamp_min(1.0)
             clock_loss = (err[..., 0].sum() + 1.5 * err[..., 1].sum() + 1.5 * err[..., 2].sum()) / (4.0 * denom)
             total = total + self.config.clock_summary_weight * clock_loss
+        decision_term = torch.zeros((), device=x.device)
+        if (
+            self.decision_head is not None
+            and self.config.decision_weight > 0.0
+            and "decision_valid" in batch
+        ):
+            vol_bps = None
+            rate_per_sec = None
+            if self.decision_head.anchor:
+                if "vol_300s" in batch:
+                    vol_bps = batch["vol_300s"].clamp_min(0.0)
+                elif x.shape[-1] >= 9:
+                    vol_bps = torch.expm1(x[..., 8]).clamp_min(0.0)
+                if "rate_300s" in batch:
+                    rate_per_sec = batch["rate_300s"].clamp_min(0.0)
+                elif x.shape[-1] >= 12:
+                    rate_per_sec = torch.expm1(x[..., 11]).clamp_min(0.0)
+            decision_term = decision_loss(
+                self.decision_head(h, vol_bps=vol_bps, rate_per_sec=rate_per_sec),
+                batch,
+            )
+            total = total + self.config.decision_weight * decision_term
         return PretrainLossBreakdown(
             total=total,
             dt_nll=mtpp.dt_nll,
@@ -366,6 +425,7 @@ class FlowSSM(nn.Module):
             summary_loss=summary_loss,
             vicreg_loss=vicreg_loss,
             emb_std=emb_std,
+            decision_loss=decision_term,
         )
 
 
