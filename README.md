@@ -87,6 +87,18 @@ All baselines refit daily on day `d-1`; **TickSSM 3 (0-shot)** runs across all 6
 * **6/6 Zero-Shot Sweep Through Dec 12, 2026:** TickSSM 3 (0-shot) beats EventTransformer & EWMA on **60/60 days** ($p = 1.6 \times 10^{-11}$), TickSSM v2.0.0 on **46/60 days** ($p = 3.2 \times 10^{-6}$), HAR on **40/60 days** ($p = 4.0 \times 10^{-5}$), and LightGBM on **38/60 days** ($p = 5.2 \times 10^{-3}$), cutting QLIKE loss **`5.40×`** vs. LightGBM and ranking **#1 overall** in market-neutral AS-MM return (`+172.83%`, Sharpe `+41.12`).
 * **Market-Neutral 60s Directional PnL (Oct 14 to Dec 12, 2026, gross):** Zero-shot TickSSM 3 gating turns a **`-6,994.4 bps`** losing OFI book into **`+15,631.3 bps`** (`+22,625.6 bps` uplift), while direct zero-shot L/S reaches **`+43,606.6 bps`** across **60/60 profitable days**.
 
+### 5. Streaming Latency, Context & Throughput
+
+TickSSM 3 processes **1 trade event at a time** in strictly **$O(1)$ per tick** with a fixed **`192.4 KB`** (`196,992` bytes) recurrent state per symbol (no KV-cache and no fixed context-window cap). Trailing causal feature windows warm up in **5 minutes (`300s`)**, while the ultra-slow decay floor (`a_min = 1e-4 s^-1`) retains exponential state memory up to **`10,000s` (~2.8 hours)** of physical clock time.
+
+| Hardware & Mode (Full `step()` + `DecisionHead`, 6 Horizons) | p50 Latency | p99 Latency | Throughput | Amortized / Tick |
+|---|---:|---:|---:|---:|
+| **CPU (PyTorch eager, `B = 1` single symbol)** | **`1.33 ms`** | `1.75 ms` | `752 ticks/s` | `1,325 µs` |
+| **NVIDIA A40 (PyTorch eager, `B = 1` single symbol)** | `2.99 ms` | `3.02 ms` | `335 ticks/s` | `2,989 µs` |
+| **NVIDIA A40 (PyTorch eager, `B = 64` parallel symbols)** | **`3.35 ms`** | `3.43 ms` | **`19,081 ticks/s`** | `52.4 µs` |
+| **NVIDIA A40 (PyTorch eager, `B = 256` parallel symbols)** | `7.00 ms` | `7.22 ms` | **`36,590 ticks/s`** | `27.3 µs` |
+| **NVIDIA A40 Fused Triton Batch (`B = 32, L = 1024`, BF16)** | `354.75 ms` | N/A | **`92,368 ticks/s`** | **`10.8 µs`** |
+
 ## Figures
 
 | Strict 5-Day-Gap Zero-Shot Transfer | Cross-Market Transfer & 24-Shard Progression |
