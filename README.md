@@ -1,6 +1,7 @@
 # TickSSM 3: Nested Multi-Horizon Order-Flow Forecasting with Fused Continuous-Time Scans
 
-[![Paper PDF (TickSSM 3)](https://img.shields.io/badge/Paper_3-PDF-b31b1b.svg)]([paper/tickssm_v3_report.pdf](https://www.alphaxiv.org/abs/2612.tickssm-nested-order-flow-forecasting))
+[![alphaXiv](https://img.shields.io/badge/alphaXiv-TickSSM_3-b31b1b.svg)](https://www.alphaxiv.org/abs/2612.tickssm-nested-order-flow-forecasting)
+[![Paper PDF (TickSSM 3)](https://img.shields.io/badge/Paper_3-PDF-8b0000.svg)](paper/tickssm_v3_report.pdf)
 [![Paper PDF (v2)](https://img.shields.io/badge/Paper_v2-PDF-555555.svg)](paper/tickssm_v2_report.pdf)
 [![Paper PDF (v1)](https://img.shields.io/badge/Paper_v1-PDF-7f7f7f.svg)](paper/tickssm_arxiv.pdf)
 [![HuggingFace TickSSM 3 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--3--3.5M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-3-3.5M)

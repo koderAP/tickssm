@@ -30,7 +30,7 @@ library_name: pytorch
 
 **TickSSM 3** is a 3.54M-parameter continuous-time order-flow foundation model built on a $\\Delta t$-conditioned Selective State-Space Model (SSM) with exact unit-DC-gain Zero-Order Hold (ZOH) discretization, a fused Triton parallel scan (`34.2x` speedup), an anchored nested multi-horizon `DecisionHead` (5s to 15min), and causal session-local `RunAdapter` adaptation.
 
-- **Paper:** [TickSSM 3 Technical Report (PDF)](https://github.com/koderAP/tickssm/blob/v3/paper/tickssm_v3_report.pdf)
+- **Paper (alphaXiv):** [alphaxiv.org/abs/2612.tickssm-nested-order-flow-forecasting](https://www.alphaxiv.org/abs/2612.tickssm-nested-order-flow-forecasting) ([PDF](https://huggingface.co/koderAP/TickSSM-3-3.5M/blob/main/tickssm_3_report.pdf))
 - **Code & Release:** [github.com/koderAP/tickssm (v3.0.0)](https://github.com/koderAP/tickssm/releases/tag/v3.0.0)
 - **Parameters:** 3,537,111 (6 layers, $d_{\\text{model}} = 216$, $d_{\\text{state}} = 16$, $d_{\\text{conv}} = 4$, 16-dim causal input, $a_{\\min} = 10^{-4}\\text{ s}^{-1}$)
 - **Streaming State:** 192 KB constant, exact $O(1)$ per tick
