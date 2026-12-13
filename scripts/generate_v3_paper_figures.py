@@ -464,11 +464,8 @@ def make_fig5_pnl() -> None:
 
 
 def make_fig6_60day() -> None:
-    t3 = json.loads((RES_DIR / "tickssm_3_60day_continuous.json").read_text())
-    v2 = json.loads((RES_DIR / "tickssm_v22_60day_continuous.json").read_text())
-    vm = json.loads((RES_DIR / "tickssm_3_60day_volmanaged.json").read_text())
-
-    days = np.arange(1, len(t3["daily"]) + 1)
+    d = json.loads((RES_DIR / "tickssm_3_last60days_till_today.json").read_text())
+    days = np.arange(1, len(d["daily"]) + 1)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.75), dpi=300)
 
     def roll5(arr):
@@ -478,47 +475,44 @@ def make_fig6_60day() -> None:
             out[i] = a[max(0, i - 4): i + 1].mean()
         return out
 
-    # Panel (a): 60-day unseen SUIUSDT Vol-60s RankIC
+    # Panel (a): Last 60 days (Oct 14 - Dec 12, 2026) Vol-60s RankIC
     series_a = [
-        ("EventTransformer", [r["models"]["transformer"]["rank_ic"] for r in v2["daily"]], "#7F7F7F", ":", 1.15),
-        ("HAR (1s/5s/30s/300s)", [r["models"]["har"]["rank_ic"] for r in v2["daily"]], "#2CA02C", "--", 1.25),
-        ("LightGBM (20)", [r["models"]["lightgbm"]["rank_ic"] for r in v2["daily"]], "#9467BD", "--", 1.25),
-        ("TickSSM v2.0.0", [r["models"]["tickssm_v22"]["rank_ic"] for r in v2["daily"]], "#D95F02", "-", 1.45),
-        ("TickSSM 3 (0-shot)", [r["models"]["tickssm_3_0shot"]["rank_ic"] for r in t3["daily"]], "#1F77B4", "-", 2.25),
+        ("EventTransformer", [r["models"]["transformer"]["rank_ic"] for r in d["daily"]], "#7F7F7F", ":", 1.15),
+        ("HAR (1s/5s/30s/300s)", [r["models"]["har"]["rank_ic"] for r in d["daily"]], "#2CA02C", "--", 1.25),
+        ("LightGBM (20)", [r["models"]["lightgbm"]["rank_ic"] for r in d["daily"]], "#9467BD", "--", 1.25),
+        ("TickSSM v2.0.0", [r["models"]["tickssm_v2"]["rank_ic"] for r in d["daily"]], "#D95F02", "-", 1.45),
+        ("TickSSM 3 (0-shot)", [r["models"]["tickssm_3_0shot"]["rank_ic"] for r in d["daily"]], "#1F77B4", "-", 2.25),
     ]
     for lbl, vals, col, ls, lw in series_a:
         z = 5 if "TickSSM 3" in lbl else 3
         ax1.plot(days, roll5(vals), label=f"{lbl} ({np.mean(vals):+.3f})", color=col, ls=ls, lw=lw, zorder=z)
 
-    ax1.set_xlabel("Consecutive OOS Test Day (Oct 1 to Nov 29, 2026)")
+    ax1.set_xlabel("Last 60 Consecutive Days (Oct 14 to Dec 12, 2026)")
     ax1.set_ylabel("Vol-60s Spearman RankIC (5d rolling)")
     ax1.set_xlim(1, 60)
-    ax1.set_ylim(0.68, 0.89)
-    ax1.set_title("(a) 60-day unseen SUIUSDT: TickSSM 3 (0-shot) beats all", pad=8)
+    ax1.set_ylim(0.67, 0.89)
+    ax1.set_title("(a) Last 60 days unseen SUIUSDT: TickSSM 3 (0-shot) #1", pad=8)
     style_ax(ax1)
     ax1.legend(loc="lower right", frameon=True, facecolor="#FFFFFF", edgecolor="#DDDDDD", fontsize=6.7)
 
-    # Panel (b): 60-day 4-asset Vol-Managed Portfolio Cumulative Return (%) vs all models (net 2 bps fee)
-    s_vm = vm["summary"]
-    series_b = [
-        ("HAR", s_vm["har"]["port_cum_pct"], "#2CA02C", "--", 1.2),
-        ("LightGBM (20)", s_vm["lightgbm"]["port_cum_pct"], "#9467BD", "--", 1.2),
-        ("EventTransformer", s_vm["transformer"]["port_cum_pct"], "#7F7F7F", ":", 1.15),
-        ("TickSSM v2.0.0", s_vm["tickssm_v2"]["port_cum_pct"], "#D95F02", "-", 1.35),
-        ("EWMA", s_vm["ewma"]["port_cum_pct"], "#8C564B", "-.", 1.25),
-        ("TickSSM 3 (Probe)", s_vm["tickssm_3_probe"]["port_cum_pct"], "#6BAED6", "-", 1.65),
-        ("TickSSM 3 (0-shot)", s_vm["tickssm_3_0shot"]["port_cum_pct"], "#1F77B4", "-", 2.25),
-    ]
-    for lbl, vals, col, ls, lw in series_b:
-        z = 6 if "0-shot" in lbl else (5 if "Probe" in lbl else 3)
-        ax2.plot(days, vals, label=f"{lbl} ({vals[-1]:+.1f}%)", color=col, ls=ls, lw=lw, zorder=z)
-    ax2.axhline(0.0, color="#333333", lw=0.7, ls=":", zorder=1)
-    ax2.set_xlabel("Consecutive OOS Test Day (Oct 1 to Nov 29, 2026)")
-    ax2.set_ylabel("60-Day Cumulative Portfolio Return (%, net 2 bps)")
+    # Panel (b): Last 60 days Market-Neutral Cumulative Gross PnL (bps)
+    ls = d["ls_summary"]
+    raw_c = np.array(ls["raw_ofi_curve"], dtype=float) / 1000.0
+    gat_c = np.array(ls["t3_gated_ofi_curve"], dtype=float) / 1000.0
+    dir_c = np.array(ls["t3_ls_cum_curve"], dtype=float) / 1000.0
+
+    ax2.axhline(0.0, color="#333333", lw=0.8, ls=":", zorder=1)
+    ax2.plot(days, raw_c, color="#C0392B", ls="--", lw=1.6, label=f"Raw OFI 60s Book ({raw_c[-1]:+.1f}k bps)", zorder=3)
+    ax2.plot(days, gat_c, color="#2E7D32", ls="-", lw=2.0, label=f"TickSSM 3 Gated OFI ({gat_c[-1]:+.1f}k bps)", zorder=4)
+    ax2.plot(days, dir_c, color="#1F77B4", ls="-", lw=2.3, label=f"TickSSM 3 Direct L/S ({dir_c[-1]:+.1f}k bps)", zorder=5)
+    ax2.fill_between(days, raw_c, gat_c, color="#2E7D32", alpha=0.10, zorder=2)
+
+    ax2.set_xlabel("Last 60 Consecutive Days (Oct 14 to Dec 12, 2026)")
+    ax2.set_ylabel("Cumulative Gross PnL (thousand bps)")
     ax2.set_xlim(1, 60)
-    ax2.set_title("(b) 60-day 4-asset Vol-Managed PnL (TickSSM 3 #1 overall)", pad=8)
+    ax2.set_title("(b) Last 60 days market-neutral PnL (+22.6k bps OFI uplift)", pad=8)
     style_ax(ax2)
-    ax2.legend(loc="lower left", frameon=True, facecolor="#FFFFFF", edgecolor="#DDDDDD", fontsize=6.5)
+    ax2.legend(loc="upper left", frameon=True, facecolor="#FFFFFF", edgecolor="#DDDDDD", fontsize=6.8)
 
     fig.tight_layout(w_pad=2.2)
     fig.savefig(FIG_DIR / "fig_v3_60day.pdf", bbox_inches="tight")

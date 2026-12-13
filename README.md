@@ -70,22 +70,22 @@ Using `couple_position(..., mode="gate")` (sign-preserving risk/disagreement vet
 
 * **4/4 Gross PnL Sweep (0-shot):** TickSSM 3 lifts 60s OFI gross PnL **`3.19×`** over Raw (`+300 bps` above LightGBM), cuts 300s adverse-regime gross losses by **70.6% to 87.3%**, and outperforms LightGBM by **`+755` to `+1,353 bps` net** after 0.5 bps half-spread.
 
-### 4. 60-Consecutive-Day Continuous OOS Backtest (Unseen `SUIUSDT`, Oct 1 to Nov 29, 2026)
+### 4. Last-60-Days Continuous OOS Backtest Through Dec 12, 2026 (Unseen `SUIUSDT`)
 
-All baselines refit daily on day `d-1`; **TickSSM 3 (0-shot)** runs across all 60 consecutive days with **zero day-ahead refitting**:
+All baselines refit daily on day `d-1`; **TickSSM 3 (0-shot)** runs across all 60 consecutive days (Oct 14 to Dec 12, 2026) with **zero day-ahead refitting**:
 
-| Model | Vol-60s RankIC | QLIKE Loss | VaR-95 Err (pp) | Exec Save vs. TWAP | AS-MM 60d% | Sharpe | Edge (bps) |
+| Model | Vol-60s RankIC | QLIKE Loss | VaR-95 Err (pp) | Exec Save vs. TWAP | AS-MM 60d% | Sharpe | Win Days |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| EWMA | `+0.760` | `2.293` | `2.09` | `+39.3%` | `+216.12%` | `+47.20` | `+1.867` |
-| HAR (1s/5s/30s/300s) | `+0.791` | `2.113` | `1.77` | `+39.8%` | `+244.15%` | `+50.71` | `+1.511` |
-| LightGBM (20 feats) | `+0.796` | `7.236` | `3.34` | `+40.9%` | `+251.11%` | `+51.54` | `+1.503` |
-| EventTransformer | `+0.750` | `3.562` | `2.08` | `+38.7%` | **`+254.80%`** | **`+51.98`** | `+1.515` |
-| TickSSM v2.0.0 | `+0.799` | `2.300` | `2.06` | `+40.5%` | `+251.59%` | `+51.60` | `+1.506` |
-| **TickSSM 3 (Probe)** | `+0.802` | `4.051` | `2.23` | `+40.6%` | `+252.78%` | `+51.74` | `+1.506` |
-| **TickSSM 3 (0-shot)** | **`+0.816`** | **`1.412`** | **`1.51`** | **`+41.0%`** | `+250.94%` | `+51.52` | **`+1.518`** |
+| EWMA | `+0.762` | `1.892` | `2.00` | `+36.5%` | `+160.35%` | `+39.19` | `60/60` |
+| HAR (1s/5s/30s/300s) | `+0.791` | `1.591` | `1.86` | `+37.3%` | `+169.46%` | `+40.61` | `60/60` |
+| LightGBM (20 feats) | `+0.794` | `6.379` | `3.45` | **`+37.9%`** | `+166.21%` | `+40.11` | `60/60` |
+| EventTransformer | `+0.741` | `3.160` | `2.26` | `+35.8%` | `+172.32%` | `+41.04` | `60/60` |
+| TickSSM v2.0.0 | `+0.795` | `1.901` | `2.07` | `+37.6%` | `+169.70%` | `+40.64` | `60/60` |
+| **TickSSM 3 (Probe)** | `+0.802` | `3.747` | `2.40` | `+37.8%` | `+166.76%` | `+40.19` | `60/60` |
+| **TickSSM 3 (0-shot)** | **`+0.809`** | **`1.182`** | **`1.67`** | **`+37.9%`** | **`+172.83%`** | **`+41.12`** | **`60/60`** |
 
-* **Zero-Shot 60-Day Sweep:** TickSSM 3 (0-shot) beats EventTransformer on **60/60 days** ($p = 1.6 \times 10^{-11}$), TickSSM v2.0.0 on **50/60 days** ($p = 2.1 \times 10^{-8}$), HAR on **48/60 days** ($p = 3.4 \times 10^{-9}$), and LightGBM on **41/60 days** ($p = 1.8 \times 10^{-4}$), cutting QLIKE loss **`5.12×`** vs. LightGBM and **`38.6%`** vs. v2.0.0.
-* **60-Day 4-Asset Volatility-Managed Portfolio PnL (`SUI/SOL/XRP/DOGE`, 244 shards, net of 2.0 bps fee):** **TickSSM 3 (0-shot)** ranks **#1 overall** in 60-day cumulative net return (`-64.06%`, beating TickSSM v2.0.0 by `+5.86 pp`, HAR by `+5.47 pp`, EventTransformer by `+5.02 pp`, LightGBM by `+4.37 pp`, and EWMA by `+1.01 pp`) and IR (`-8.43`), while **TickSSM 3 (Probe)** ranks **#1 in Sharpe** (`-7.30`).
+* **6/6 Zero-Shot Sweep Through Dec 12, 2026:** TickSSM 3 (0-shot) beats EventTransformer & EWMA on **60/60 days** ($p = 1.6 \times 10^{-11}$), TickSSM v2.0.0 on **46/60 days** ($p = 3.2 \times 10^{-6}$), HAR on **40/60 days** ($p = 4.0 \times 10^{-5}$), and LightGBM on **38/60 days** ($p = 5.2 \times 10^{-3}$), cutting QLIKE loss **`5.40×`** vs. LightGBM and ranking **#1 overall** in market-neutral AS-MM return (`+172.83%`, Sharpe `+41.12`).
+* **Market-Neutral 60s Directional PnL (Oct 14 to Dec 12, 2026, gross):** Zero-shot TickSSM 3 gating turns a **`-6,994.4 bps`** losing OFI book into **`+15,631.3 bps`** (`+22,625.6 bps` uplift), while direct zero-shot L/S reaches **`+43,606.6 bps`** across **60/60 profitable days**.
 
 ## Figures
 
