@@ -13,7 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from tickssm.data import OrderFlowSequenceDataset
-from tickssm.model import FlowSSM, FlowSSMConfig, v3_preset
+from tickssm.model import FlowSSM, FlowSSMConfig, nano_preset, v3_preset
 from tickssm.transformer_model import EventTransformer, EventTransformerConfig
 
 
@@ -119,6 +119,7 @@ def main() -> None:
     parser.add_argument("--shock-jepa", action="store_true", help="Enable Shock-Conditioned Market-JEPA factor-loading modulation")
     parser.add_argument("--init-from", type=Path, default=None, help="Optional checkpoint path to warm-start model weights (strict=False)")
     parser.add_argument("--v3", action="store_true", help="TickSSM v3 preset: 3-4M params, nested 5s-15min forecasts, run-adaptive readout")
+    parser.add_argument("--nano", action="store_true", help="TickSSM-Nano preset: ~100K params, 11 KB state for 12 us Rust / sub-700 ns FPGA")
     parser.add_argument("--decision-horizons", type=float, nargs="+", default=None, help="Clock horizons in seconds (v3 default 5 15 30 60 300 900)")
     parser.add_argument("--decision-weight", type=float, default=None, help="Loss weight on the nested clock decision head")
     args = parser.parse_args()
@@ -141,10 +142,10 @@ def main() -> None:
         return any(a == flag or a.startswith(flag + "=") for a in sys.argv[1:])
 
     decision_horizons: tuple[float, ...] = ()
-    if args.v3:
+    if args.v3 or args.nano:
         if args.arch != "ssm":
-            raise SystemExit("TickSSM v3 is an SSM. Drop --arch transformer.")
-        cfg = v3_preset()
+            raise SystemExit("TickSSM v3/Nano is an SSM. Drop --arch transformer.")
+        cfg = nano_preset() if args.nano else v3_preset()
         if _passed("--d-model"):
             cfg.d_model = args.d_model
         if _passed("--n-layers"):
