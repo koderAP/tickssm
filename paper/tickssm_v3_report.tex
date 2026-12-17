@@ -347,6 +347,60 @@ TickSSM v2.0.0 & $+0.795$ & $1.901$ & $2.07$ & $+37.6\%$ & $+169.70\%$ & $+40.64
 
 Table~\ref{tab:v3_60day} and Figure~\ref{fig:v3_60day} show that \textbf{strictly zero-shot TickSSM 3 sweeps all six risk, execution, and market-neutral market-making metrics through Dec 12, 2026 without any daily refitting}: Vol-60s RankIC $+0.809$ (paired Wilcoxon tests: beats EWMA and EventTransformer on 60/60 days, $p = 1.6 \times 10^{-11}$; TickSSM v2.0.0 on 46/60 days, $p = 3.2 \times 10^{-6}$; HAR on 40/60 days, $p = 4.0 \times 10^{-5}$; LightGBM on 38/60 days, $p = 5.2 \times 10^{-3}$), QLIKE loss $1.182$ ($5.40\times$ lower than LightGBM, $p = 8.6 \times 10^{-3}$; $37.8\%$ lower than v2.0.0), 95\% VaR error $1.67\text{ pp}$ ($2.07\times$ lower than LightGBM), $+37.9\%$ adaptive execution savings vs.\ TWAP, and first-place market-neutral Avellaneda-Stoikov market-making return ($+172.83\%$, Sharpe $+41.12$, 60/60 profitable days). On market-neutral 60s directional strategy coupling (Figure~\ref{fig:v3_60day}(b), gross mid-to-mid markout before maker/taker fees), TickSSM 3 (0-shot) gating converts a $-6{,}994.4\text{ bps}$ losing trailing-OFI book into $+15{,}631.3\text{ bps}$ ($+22{,}625.6\text{ bps}$ uplift), while direct zero-shot Long/Short positioning (\texttt{sign(ret\_60s)} with jump veto) accumulates $+43{,}606.6\text{ bps}$ gross across 60/60 profitable days.
 
+\subsection{Ultra-Low-Latency Rust Engine (\texttt{tickssm-rs}) and TickSSM-Nano (140K)}
+\label{sec:rust_nano}
+
+Deploying continuous-time order-flow models on ultra-high-frequency feeds (e.g., equity ITCH or NSE TBT bursts) requires eliminating Python interpreter overhead, dynamic heap allocations, and off-chip DRAM traffic. We implement \texttt{tickssm-rs}, a zero-dependency Rust streaming engine (\texttt{rust/tickssm-rs/}) that executes the exact $O(1)$ \texttt{step()} and anchored \texttt{DecisionHead} with zero heap allocations per tick and four hardware-level optimizations: (1) pre-allocated state and scratchpad buffers inside \texttt{TickSSMState}, (2) 4-row register-tiled NEON \texttt{vfmaq\_f32} for FP32 matrix-vector products, (3) per-output-channel symmetric INT8 weight quantization paired with 4-row register-tiled ARMv8.2 \texttt{sdot} instructions (16 INT8 MACs per instruction via stable inline assembly) while keeping the continuous-time ZOH decay accumulator in FP32 to prevent drift across quiet gaps, and (4) a 4-wide NEON vectorized degree-4 minimax \texttt{fast\_exp\_neg\_x4} kernel for the ZOH state update.
+
+To explore the sub-15-microsecond CPU and sub-microsecond FPGA frontier, we also pretrain \textbf{TickSSM-Nano} ($d_{\mathrm{model}} = 64$, 2 layers, $d_{\mathrm{state}} = 8$, 16-dim causal stream, $140{,}138$ trainable parameters, $117.2\text{ KB}$ INT8 weights, $11.0\text{ KB}$ FP32 / $5.5\text{ KB}$ FP16 constant state) on the exact same 63 balanced multi-market shards (converging to $\mathrm{val\_total} = 9.7236$, $\mathrm{dt} = 1.409$, $\mathrm{side} = 0.545$, $\mathrm{std} = 0.88$ in 3.04\,GB VRAM).
+
+\begin{table}[t]
+\centering
+\caption{Single-stream ($B = 1$) latency, memory footprint, and numerical parity vs.\ PyTorch FP32 for full \texttt{step()} + 6-horizon \texttt{DecisionHead} on single-threaded Apple Silicon CPU and NVIDIA A40.}
+\label{tab:rust_latency}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+Model \& Engine ($B = 1$, Full \texttt{step()} + \texttt{DecisionHead}) & Weights & State (FP32 / FP16) & p50 ($\mu$s) & p99 ($\mu$s) & Ticks/s & Cosine vs.\ Torch \\
+\midrule
+PyTorch Eager CPU (TickSSM 3, 3.54M) & $14.2\text{ MB}$ & $192.4 / 96.2\text{ KB}$ & $1{,}325$ & $1{,}751$ & $755$ & $1.000000$ \\
+Rust \texttt{tickssm-rs} FP32 (TickSSM 3, 3.54M) & $11.9\text{ MB}$ & $192.4 / 96.2\text{ KB}$ & $345$ & $869$ & $2{,}900$ & $0.999974$ \\
+\textbf{Rust \texttt{tickssm-rs} \texttt{sdot} INT8 (TickSSM 3, 3.54M)} & $\mathbf{3.21\text{ MB}}$ & $192.4 / 96.2\text{ KB}$ & $\mathbf{172}$ & $\mathbf{241}$ & $\mathbf{5{,}810}$ & $0.999735$ \\
+\midrule
+Rust \texttt{tickssm-rs} FP32 (TickSSM-Nano, 140K) & $397\text{ KB}$ & $11.0 / 5.5\text{ KB}$ & $16.0$ & $28.0$ & $62{,}336$ & $0.999983$ \\
+\textbf{Rust \texttt{tickssm-rs} \texttt{sdot} INT8 (TickSSM-Nano, 140K)} & $\mathbf{117\text{ KB}}$ & $\mathbf{11.0 / 5.5\text{ KB}}$ & $\mathbf{12.1}$ & $\mathbf{12.6}$ & $\mathbf{82{,}474}$ & $0.999913$ \\
+\midrule
+NVIDIA A40 Eager ($B = 64$ parallel, TickSSM 3) & $14.2\text{ MB}$ & $192.4\text{ KB}$/sym & $3{,}354$ ($52.4$/tick) & $3{,}429$ & $19{,}081$ & $1.000000$ \\
+NVIDIA A40 Triton Batch ($B = 32, L = 1{,}024$, BF16) & $7.1\text{ MB}$ & N/A & $10.8$/tick & N/A & $92{,}368$ & $1.000000$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Head-to-head comparison of \textbf{TickSSM-Nano (140K, $12.1\,\mu$s)} vs.\ \textbf{TickSSM 3 (3.54M, $172\,\mu$s)} and baselines across the exact same benchmarks (Table~\ref{tab:strict5d}, Table~\ref{tab:v3_pnl}, and Table~\ref{tab:v3_60day}).}
+\label{tab:nano_bench}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Benchmark / Metric & LightGBM (20) & TickSSM v2.0.0 & TickSSM 3 (3.54M) & \textbf{TickSSM-Nano (140K)} & Speedup vs.\ Torch \\
+\midrule
+60-Day Unseen \texttt{SUIUSDT} Vol-60s RankIC (0-shot) & $+0.794$ & $+0.795$ & $\mathbf{+0.809}$ & $+0.799$ (Probe $+0.805$) & $110\times$ \\
+60-Day Unseen \texttt{SUIUSDT} QLIKE Loss $\downarrow$ & $6.379$ & $1.901$ & $1.182$ & $\mathbf{1.040}$ & $110\times$ \\
+60-Day Unseen \texttt{SUIUSDT} VaR-95 Err (pp) $\downarrow$ & $3.45$ & $2.07$ & $1.67$ & $\mathbf{1.43}$ & $110\times$ \\
+60-Day Unseen \texttt{SUIUSDT} Gated OFI PnL (Raw $-6{,}994$) & N/A & N/A & $\mathbf{+15{,}631\text{ bps}}$ & $+7{,}509\text{ bps}$ & $110\times$ \\
+\midrule
+5-Day-Gap Jump-15s AUROC (Probe / $h_t$+20) & $0.794$ & $0.756$ & $0.827 / 0.838$ & $\mathbf{0.833 / 0.853}$ & $110\times$ \\
+5-Day-Gap OFI-15min RankIC (0-shot) & $+0.057$ & $+0.057$ & $+0.113$ & $\mathbf{+0.168}$ & $110\times$ \\
+5-Day-Gap 300s Momentum Gate Gross / Net (bps) & $-921.8 / -1{,}551.9$ & $-590.1 / -929.5$ & $-244.8 / -599.9$ & $\mathbf{-111.6 / -509.1}$ & $110\times$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Tables~\ref{tab:rust_latency} and~\ref{tab:nano_bench} show that \texttt{tickssm-rs} accelerates full 3.54M TickSSM 3 by $7.7\times$ on a single CPU thread ($1{,}325 \to 172\,\mu\text{s}$ p50, $5{,}810\text{ ticks/s}$, $0.9997$ cosine parity), while \textbf{TickSSM-Nano (140K)} reaches \textbf{$12.1\,\mu\text{s}$ p50 / $12.6\,\mu\text{s}$ p99 ($82{,}474\text{ ticks/s}$)} in $117\text{ KB}$ INT8 weights and $5.5\text{ KB}$ FP16 state (small enough to fit entirely in L1 CPU cache or mid-range FPGA BRAM for sub-microsecond hardware pipelining). Despite using $25\times$ fewer parameters, TickSSM-Nano beats LightGBM, HAR, EventTransformer, and TickSSM v2.0.0 strictly zero-shot on the 60-day unseen \texttt{SUIUSDT} backtest ($+0.799$ RankIC), sets new overall records in 60-day QLIKE ($1.040$) and VaR-95 error ($1.43\text{ pp}$), achieves $0.853$ Jump-15s AUROC and $+0.168$ OFI-15min RankIC, and cuts 300s Momentum adverse-regime gross losses by $86.6\%$ ($-831.6 \to -111.6\text{ bps}$).
+
 % ============================================================================
 \section{Conclusion and Limitations}
 \label{sec:conclusion}
