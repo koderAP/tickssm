@@ -96,10 +96,10 @@ TickSSM 3 processes **1 trade event at a time** in strictly **$O(1)$ per tick** 
 | Hardware & Mode (Full `step()` + `DecisionHead`, 6 Horizons) | p50 Latency | p99 Latency | Throughput | Amortized / Tick |
 |---|---:|---:|---:|---:|
 | **PyTorch Eager CPU (`B = 1`, TickSSM 3 3.54M)** | `1,325 µs` | `1,751 µs` | `755 ticks/s` | `1,325 µs` |
-| **Rust `tickssm-rs` NEON FP32 (`B = 1`, TickSSM 3 3.54M)** | **`505 µs`** | `562 µs` | `1,979 ticks/s` | `505 µs` |
-| **Rust `tickssm-rs` NEON INT8 (`B = 1`, TickSSM 3 3.54M, `3.2 MB`)** | **`423 µs`** | `455 µs` | **`2,362 ticks/s`** | `423 µs` |
-| **Rust `tickssm-rs` NEON FP32 (`B = 1`, TickSSM-Nano `11 KB` state)** | **`24.0 µs`** | `25.0 µs` | `41,667 ticks/s` | `24.0 µs` |
-| **Rust `tickssm-rs` NEON INT8 (`B = 1`, TickSSM-Nano `117 KB` weights)** | **`20.9 µs`** | `25.5 µs` | **`47,808 ticks/s`** | **`20.9 µs`** |
+| **Rust `tickssm-rs` NEON FP32 (`B = 1`, TickSSM 3 3.54M)** | **`345 µs`** | `869 µs` | `2,900 ticks/s` | `345 µs` |
+| **Rust `tickssm-rs` ARMv8.2 `sdot` INT8 (`B = 1`, TickSSM 3 3.54M, `3.2 MB`)** | **`172 µs`** | `241 µs` | **`5,810 ticks/s`** | `172 µs` |
+| **Rust `tickssm-rs` NEON FP32 (`B = 1`, TickSSM-Nano `11 KB` state)** | **`15.8 µs`** | `20.8 µs` | `63,323 ticks/s` | `15.8 µs` |
+| **Rust `tickssm-rs` ARMv8.2 `sdot` INT8 (`B = 1`, TickSSM-Nano `117 KB` weights)** | **`12.1 µs`** | `21.4 µs` | **`82,754 ticks/s`** | **`12.1 µs`** |
 | **NVIDIA A40 (PyTorch eager, `B = 1` single symbol)** | `2,989 µs` | `3,022 µs` | `335 ticks/s` | `2,989 µs` |
 | **NVIDIA A40 (PyTorch eager, `B = 64` parallel symbols)** | `3,354 µs` | `3,429 µs` | **`19,081 ticks/s`** | `52.4 µs` |
 | **NVIDIA A40 (PyTorch eager, `B = 256` parallel symbols)** | `6,996 µs` | `7,218 µs` | **`36,590 ticks/s`** | `27.3 µs` |
