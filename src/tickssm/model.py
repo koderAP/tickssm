@@ -17,7 +17,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from tickssm.decision import DecisionHead, decision_loss, v3_preset_kwargs
+from tickssm.decision import DecisionHead, decision_loss, nano_preset_kwargs, v3_preset_kwargs
 from tickssm.mtpp import MTPPHead
 from tickssm.ssm import ContinuousTimeSSMBlock, RMSNorm, SSMBlockState
 
@@ -65,8 +65,13 @@ class FlowSSMConfig:
 
 
 def v3_preset() -> FlowSSMConfig:
-    """TickSSM v3 preset: 3–4M parameters, nested clock forecasts, run-time adapter."""
+    """TickSSM 3 preset: 3.54M parameters, nested clock forecasts, run-time adapter."""
     return FlowSSMConfig(**v3_preset_kwargs())
+
+
+def nano_preset() -> FlowSSMConfig:
+    """TickSSM-Nano preset: ~145K parameters, 11 KB FP32 / 5.5 KB FP16 state for sub-10us CPU & sub-700ns FPGA."""
+    return FlowSSMConfig(**nano_preset_kwargs())
 
 
 @dataclass

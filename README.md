@@ -1,7 +1,8 @@
 # TickSSM 3: Nested Multi-Horizon Order-Flow Forecasting with Fused Continuous-Time Scans
 
-[![alphaXiv](https://img.shields.io/badge/alphaXiv-TickSSM_3-b31b1b.svg)](https://www.alphaxiv.org/abs/2612.tickssm-nested-order-flow-forecasting)
-[![Paper PDF (TickSSM 3)](https://img.shields.io/badge/Paper_3-PDF-8b0000.svg)](paper/tickssm_v3_report.pdf)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.26164-b31b1b.svg)](https://arxiv.org/pdf/2612.26164)
+[![alphaXiv](https://img.shields.io/badge/alphaXiv-TickSSM_3-8b0000.svg)](https://www.alphaxiv.org/abs/2612.tickssm-nested-order-flow-forecasting)
+[![Paper PDF (TickSSM 3)](https://img.shields.io/badge/Paper_3-PDF-6e0000.svg)](paper/tickssm_v3_report.pdf)
 [![Paper PDF (v2)](https://img.shields.io/badge/Paper_v2-PDF-555555.svg)](paper/tickssm_v2_report.pdf)
 [![Paper PDF (v1)](https://img.shields.io/badge/Paper_v1-PDF-7f7f7f.svg)](paper/tickssm_arxiv.pdf)
 [![HuggingFace TickSSM 3 Weights](https://img.shields.io/badge/HuggingFace-TickSSM--3--3.5M-ffcc00.svg)](https://huggingface.co/koderAP/TickSSM-3-3.5M)
@@ -94,11 +95,22 @@ TickSSM 3 processes **1 trade event at a time** in strictly **$O(1)$ per tick** 
 
 | Hardware & Mode (Full `step()` + `DecisionHead`, 6 Horizons) | p50 Latency | p99 Latency | Throughput | Amortized / Tick |
 |---|---:|---:|---:|---:|
-| **CPU (PyTorch eager, `B = 1` single symbol)** | **`1.33 ms`** | `1.75 ms` | `752 ticks/s` | `1,325 µs` |
-| **NVIDIA A40 (PyTorch eager, `B = 1` single symbol)** | `2.99 ms` | `3.02 ms` | `335 ticks/s` | `2,989 µs` |
-| **NVIDIA A40 (PyTorch eager, `B = 64` parallel symbols)** | **`3.35 ms`** | `3.43 ms` | **`19,081 ticks/s`** | `52.4 µs` |
-| **NVIDIA A40 (PyTorch eager, `B = 256` parallel symbols)** | `7.00 ms` | `7.22 ms` | **`36,590 ticks/s`** | `27.3 µs` |
+| **PyTorch Eager CPU (`B = 1`, TickSSM 3 3.54M)** | `1,325 µs` | `1,751 µs` | `755 ticks/s` | `1,325 µs` |
+| **Rust `tickssm-rs` NEON FP32 (`B = 1`, TickSSM 3 3.54M)** | **`505 µs`** | `562 µs` | `1,979 ticks/s` | `505 µs` |
+| **Rust `tickssm-rs` NEON INT8 (`B = 1`, TickSSM 3 3.54M, `3.2 MB`)** | **`423 µs`** | `455 µs` | **`2,362 ticks/s`** | `423 µs` |
+| **Rust `tickssm-rs` NEON FP32 (`B = 1`, TickSSM-Nano `11 KB` state)** | **`24.0 µs`** | `25.0 µs` | `41,667 ticks/s` | `24.0 µs` |
+| **Rust `tickssm-rs` NEON INT8 (`B = 1`, TickSSM-Nano `117 KB` weights)** | **`20.9 µs`** | `25.5 µs` | **`47,808 ticks/s`** | **`20.9 µs`** |
+| **NVIDIA A40 (PyTorch eager, `B = 1` single symbol)** | `2,989 µs` | `3,022 µs` | `335 ticks/s` | `2,989 µs` |
+| **NVIDIA A40 (PyTorch eager, `B = 64` parallel symbols)** | `3,354 µs` | `3,429 µs` | **`19,081 ticks/s`** | `52.4 µs` |
+| **NVIDIA A40 (PyTorch eager, `B = 256` parallel symbols)** | `6,996 µs` | `7,218 µs` | **`36,590 ticks/s`** | `27.3 µs` |
 | **NVIDIA A40 Fused Triton Batch (`B = 32, L = 1024`, BF16)** | `354.75 ms` | N/A | **`92,368 ticks/s`** | **`10.8 µs`** |
+
+```bash
+# Export TickSSM 3 or TickSSM-Nano to .tssm (FP32 or INT8) and run zero-dependency Rust engine
+.venv/bin/python scripts/export_tickssm_rs.py --checkpoint checkpoints_tickssm_v3/flowssm_best.pt --out tickssm3_int8.tssm --int8
+cd rust/tickssm-rs && RUSTFLAGS="-C target-cpu=native" cargo build --release
+./target/release/tickssm-rs ../../tickssm3_int8.tssm --verify ../../tickssm3_int8.ref.bin
+```
 
 ## Figures
 

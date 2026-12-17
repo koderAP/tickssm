@@ -29,3 +29,7 @@ paper/*.fdb_latexmk
 # Logs & OS
 *.log
 .DS_Store
+
+rust/tickssm-rs/target/
+*.tssm
+*.ref.bin

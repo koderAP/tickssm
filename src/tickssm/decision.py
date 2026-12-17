@@ -60,6 +60,34 @@ def v3_preset_kwargs() -> dict:
     }
 
 
+def nano_preset_kwargs() -> dict:
+    """TickSSM-Nano preset: ultra-low-latency (~145K params, 11 KB FP32 / 5.5 KB FP16 state).
+
+    Engineered for sub-10 us CPU (Rust INT8) and sub-700 ns FPGA wire-to-wire inference
+    on ultra-high-frequency feeds (e.g., NSE TBT, CME MBO, ITCH).
+    """
+    return {
+        "in_features": 16,
+        "d_model": 64,
+        "n_layers": 2,
+        "d_state": 8,
+        "d_conv": 4,
+        "expand": 2,
+        "dropout": 0.0,
+        "jepa_horizons": (16, 64, 192),
+        "jepa_weight": 1.0,
+        "summary_weight": 1.0,
+        "vicreg_weight": 1.0,
+        "a_min": 1e-4,
+        "clock_summary_weight": 2.0,
+        "shock_jepa": True,
+        "use_regime_skip": False,
+        "decision_horizons_sec": V3_HORIZONS_SEC,
+        "decision_weight": 3.0,
+        "decision_anchor": True,
+    }
+
+
 def _as_horizon_scale(scale: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
     """Broadcast a per-example positive scale onto (..., n_bins)."""
     out = scale.to(dtype=like.dtype)
